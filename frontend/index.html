@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Orquestador Cloud PUCP</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
     <section id="login-view" class="login-wrap">
@@ -29,18 +29,23 @@
 
     <section id="app-view" class="app hidden">
         <aside class="sidebar">
-            <div class="brand small">
-                <div class="brand-mark">G3</div>
-                <div>
-                    <strong>Orquestador</strong>
-                    <p class="muted">Cloud PUCP</p>
+            <div class="sidebar-top">
+                <div class="brand small">
+                    <div class="brand-mark">G3</div>
+                    <div class="brand-text">
+                        <strong>Orquestador</strong>
+                        <p class="muted">Cloud PUCP</p>
+                    </div>
                 </div>
+                <button id="sidebar-toggle" class="btn small ghost" title="Comprimir menú" aria-label="Comprimir menú">☰</button>
             </div>
             <nav id="nav"></nav>
             <div class="user-box">
-                <div id="user-codigo" class="user-codigo"></div>
-                <div id="user-rol" class="muted"></div>
-                <button id="logout-btn" class="btn ghost block">Cerrar sesión</button>
+                <div class="user-meta">
+                    <div id="user-codigo" class="user-codigo"></div>
+                    <div id="user-rol" class="muted"></div>
+                </div>
+                <button id="logout-btn" class="btn ghost block" title="Cerrar sesión"><span class="nav-ico">⏻</span><span class="nav-label">Cerrar sesión</span></button>
             </div>
         </aside>
         <main id="main"></main>
@@ -59,6 +64,6 @@
 
     <div id="toasts" class="toasts"></div>
 
-    <script src="app.js"></script>
+    <script src="app.js?v=19"></script></script></script></script></script></script></script></script></script></script></script></script>
 </body>
 </html>

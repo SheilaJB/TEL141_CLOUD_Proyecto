@@ -62,6 +62,7 @@ services:
       POSTGRES_SEEDS: postgres
       BIND_ON_IP: 0.0.0.0
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+      PROMETHEUS_ENDPOINT: 0.0.0.0:9090
     volumes:
       - ./Slice Manager/temporalio/dynamicconfig:/etc/temporal/config/dynamicconfig:ro
     healthcheck:
@@ -352,22 +353,45 @@ services:
     networks: [public]
 
   # -----------------------------------------------------------------------------
-  # MÓDULO DE MONITOREO Y OBSERVABILIDAD (PROMETHEUS + GRAFANA)
+  # MÓDULO DE MONITOREO Y OBSERVABILIDAD (PROMETHEUS + LOKI + GRAFANA)
   # -----------------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:v2.50.0
     restart: unless-stopped
     volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./Monitoreo/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./Monitoreo/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
     ports:
       - "9090:9090"
-    networks: [backend, public]
+    networks: [backend, adapter, public]
+
+  loki:
+    image: grafana/loki:2.9.8
+    restart: unless-stopped
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./Monitoreo/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - lokidata:/loki
+    networks: [backend]
+
+  promtail:
+    image: grafana/promtail:2.9.8
+    restart: unless-stopped
+    depends_on:
+      - loki
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./Monitoreo/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [backend]
 
   grafana:
     image: grafana/grafana:10.3.3
     restart: unless-stopped
     depends_on:
       - prometheus
+      - loki
     environment:
       - GF_SECURITY_ALLOW_EMBEDDING=true
       - GF_AUTH_ANONYMOUS_ENABLED=true
@@ -375,9 +399,10 @@ services:
       - GF_SECURITY_COOKIE_SECURE=false
       - GF_SECURITY_COOKIE_SAMESITE=none
     volumes:
-      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - ./monitoring/grafana/dashboards/json:/var/lib/grafana/dashboards:ro
+      - ./Monitoreo/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./Monitoreo/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./Monitoreo/grafana/dashboards/json:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
     ports:
       - "3001:3000"
     networks: [backend, public]
@@ -397,3 +422,6 @@ networks:
 
 volumes:
   pgdata:
+  promdata:
+  lokidata:
+  grafanadata:

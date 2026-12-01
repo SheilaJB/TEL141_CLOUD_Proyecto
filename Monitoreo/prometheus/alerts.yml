@@ -1,0 +1,11 @@
+groups:
+  - name: cloud_g3_base
+    rules:
+      - alert: ServicioCaido
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servicio {{ $labels.job }} ({{ $labels.instance }}) fuera de línea"
+          description: "Prometheus no logra recolectar métricas de {{ $labels.instance }} desde hace más de 1 minuto."

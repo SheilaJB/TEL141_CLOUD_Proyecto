@@ -267,7 +267,11 @@ class SliceLifecycleService:
                     connection, version["id"]
                 ):
                     raise ConflictError("version is no longer deletable")
-                await self._repository.touch_slice(connection, slice_id)
+                deleted_slice = await self._repository.delete_orphan_draft_slice(
+                    connection, slice_id
+                )
+                if not deleted_slice:
+                    await self._repository.touch_slice(connection, slice_id)
 
     async def validate_version(
         self, *, slice_id: int, version_number: int, user_id: int

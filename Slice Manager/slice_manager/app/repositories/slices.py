@@ -270,6 +270,32 @@ class SliceRepository:
         )
         return result.endswith(" 1")
 
+    async def delete_orphan_draft_slice(
+        self, connection: asyncpg.Connection, slice_id: int
+    ) -> bool:
+        result = await connection.execute(
+            """
+            DELETE FROM slices.slice s
+            WHERE s.id = $1
+              AND s.estado = 'DRAFT'
+              AND s.version_activa_id IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM slices.slice_version sv WHERE sv.slice_id = s.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM slices.deployment d WHERE d.slice_id = s.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM slices.slice_nodo sn WHERE sn.slice_id = s.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM slices.slice_enlace se WHERE se.slice_id = s.id
+              )
+            """,
+            slice_id,
+        )
+        return result.endswith(" 1")
+
     async def touch_slice(
         self, connection: asyncpg.Connection, slice_id: int
     ) -> None:

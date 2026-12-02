@@ -1,83 +1,175 @@
 groups:
-  - name: cloud_g3_base
+  - name: cloud_g3_plataforma
     rules:
-      - alert: ServicioCaido
+      - alert: ServicioDown
         expr: up == 0
         for: 1m
         labels:
           severity: critical
+          category: PLATAFORMA
         annotations:
           summary: "Servicio {{ $labels.job }} ({{ $labels.instance }}) fuera de línea"
           description: "Prometheus no logra recolectar métricas de {{ $labels.instance }} desde hace más de 1 minuto."
+          action: "En app, revisa `docker compose ps` y `docker compose logs --tail=30` del servicio caído, luego reinícialo con `docker compose restart`."
 
-      - alert: PostgresNoDisponible
+      - alert: PostgresDown
         expr: pg_up == 0
         for: 30s
         labels:
           severity: critical
+          category: PLATAFORMA
         annotations:
           summary: "Base de datos PostgreSQL inaccesible"
           description: "postgres-exporter reporta pg_up == 0 por más de 30 segundos."
+          action: "Revisa `docker compose logs --tail=50 postgres` y espacio en disco en app (`df -h`); reinicia solo si el proceso se detuvo."
 
-      - alert: HostFisicoCaido
-        expr: cloudg3_host_up == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Servidor físico {{ $labels.host_id }} ({{ $labels.ip }} - {{ $labels.cluster }}) sin respuesta SSH"
-          description: "infra-exporter no logra conectarse por el gateway al nodo {{ $labels.ip }} en zona {{ $labels.zona }}."
-
-      - alert: ServicioOpenStackCaido
-        expr: cloudg3_openstack_api_up == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: "API OpenStack {{ $labels.service }} caída en headnode"
-          description: "El puerto local de {{ $labels.service }} en headnode no responde."
-
-      - alert: ZonaCasiSaturadaRAM
-        expr: (sum by (zona, cluster) (cloudg3_servers_vram_mb_reserved) / sum by (zona, cluster) (cloudg3_servers_total_ram_mb * cloudg3_servers_ram_ratio)) > 0.85
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Zona {{ $labels.zona }} ({{ $labels.cluster }}) supera 85% de RAM reservada"
-          description: "La capacidad reservada en RAM de la zona {{ $labels.zona }} está por encima del 85%."
-
-      - alert: IPsPublicasAgotandose
-        expr: cloudg3_public_ips_used > 220
-        for: 3m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Pool de IPs públicas 10.60.5.0/24 sobre 87% de uso"
-          description: "Actualmente hay {{ $value }} IPs públicas asignadas de un máximo aproximado de 253."
-
-      - alert: HostAppRamBaja
+      - alert: AppRamBaja
         expr: (node_memory_MemAvailable_bytes{job="app-host"} / node_memory_MemTotal_bytes{job="app-host"}) < 0.10
         for: 2m
         labels:
           severity: critical
+          category: PLATAFORMA
         annotations:
-          summary: "RAM disponible baja en VM app (< 10%)"
-          description: "El servidor principal app (10.20.11.176) tiene menos del 10% de memoria libre."
+          summary: "RAM libre en servidor app por debajo de 10%"
+          description: "El servidor central app (10.20.11.176) tiene menos del 10% de memoria disponible."
+          action: "Verifica en Resumen y Gráficas -> Top Contenedores en app cuál consume más RAM y reinicia el servicio saturado."
 
-      - alert: HostAppDiscoAlto
+      - alert: AppDiscoAlto
         expr: (1 - (node_filesystem_avail_bytes{job="app-host",mountpoint="/"} / node_filesystem_size_bytes{job="app-host",mountpoint="/"})) > 0.85
         for: 3m
         labels:
           severity: warning
+          category: PLATAFORMA
         annotations:
-          summary: "Disco de VM app supera el 85% de uso"
-          description: "El sistema de archivos raíz de app está por encima del 85% de ocupación."
+          summary: "Disco raíz de app supera el 85% de uso"
+          description: "El almacenamiento principal de la VM app está por encima del 85%."
+          action: "Ejecuta `docker system df` en app y libera espacio con `docker image prune -f` y `docker builder prune -f`."
 
-      - alert: HostFisicoDiscoAlto
+  - name: cloud_g3_infraestructura
+    rules:
+      - alert: NodoDown
+        expr: cloudg3_host_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: INFRA
+        annotations:
+          summary: "Nodo físico {{ $labels.host_id }} ({{ $labels.ip }} · {{ $labels.cluster }}) sin respuesta SSH"
+          description: "infra-exporter no logra conectarse por el gateway al nodo {{ $labels.ip }} en zona {{ $labels.zona }}."
+          action: "Prueba conexión SSH al puerto del nodo en 10.20.11.250; si falta su huella agrégala en `Adaptadores/keys/known_hosts`, o marca el nodo DOWN si está apagado."
+
+      - alert: NodoDiscoAlto
         expr: cloudg3_host_disk_usage_percent > 85
         for: 3m
         labels:
           severity: warning
+          category: INFRA
         annotations:
-          summary: "Disco alto en servidor {{ $labels.host_id }} ({{ $labels.ip }})"
+          summary: "Disco alto en nodo {{ $labels.host_id }} ({{ $labels.ip }})"
           description: "El disco raíz de {{ $labels.ip }} ({{ $labels.zona }}) supera el 85%."
+          action: "Ingresa por SSH al nodo y limpia imágenes o discos huérfanos en `/home/ubuntu/storage` o `/var/lib/nova/instances`."
+
+      - alert: OpenStackDown
+        expr: cloudg3_openstack_api_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: INFRA
+        annotations:
+          summary: "API OpenStack {{ $labels.service }} caída en headnode"
+          description: "El puerto local de {{ $labels.service }} en headnode no responde."
+          action: "Entra al HeadNode (`ssh ubuntu@10.20.11.250 -p 5821`) y reinicia el daemon afectado (`apache2`, `nova-api`, `neutron-server` o `glance-api`)."
+
+  - name: cloud_g3_capacidad
+    rules:
+      - alert: ZonaRamAlta
+        expr: (sum by (zona, cluster) (cloudg3_servers_vram_mb_reserved) / sum by (zona, cluster) (cloudg3_servers_total_ram_mb * cloudg3_servers_ram_ratio)) > 0.85
+        for: 2m
+        labels:
+          severity: warning
+          category: CAPACIDAD
+        annotations:
+          summary: "Zona {{ $labels.zona }} ({{ $labels.cluster }}) supera 85% de RAM reservada"
+          description: "La capacidad reservada en RAM de {{ $labels.zona }} superó el umbral del 85%."
+          action: "Revisa en Slices qué despliegues llevan tiempo en ejecución sin uso y coordina su destrucción o ajusta nodos disponibles."
+
+      - alert: IpsAltas
+        expr: cloudg3_public_ips_used > 220
+        for: 3m
+        labels:
+          severity: warning
+          category: CAPACIDAD
+        annotations:
+          summary: "Pool de IPs públicas 10.60.5.0/24 sobre 87% de uso"
+          description: "Hay {{ $value }} IPs públicas asignadas de un máximo aproximado de 253."
+          action: "Destruye slices antiguos con acceso público para liberar IPs antes de alcanzar el límite del rango."
+
+  - name: cloud_g3_despliegues
+    rules:
+      - alert: DeployFallido
+        expr: cloudg3_deploy_alerts_recent_failed > 0
+        for: 0m
+        labels:
+          severity: critical
+          category: DESPLIEGUE
+        annotations:
+          summary: "{{ $value }} despliegue(s) en estado FAILED en los últimos 10 min"
+          description: "Un flujo falló sin compensación completa y dejó la versión del slice como INCONSISTENT."
+          action: "Abre Despliegues en Tiempo Real -> Detalle para revisar la actividad fallida en Temporal y limpiar o destruir el slice afectado."
+
+      - alert: DeployCompensado
+        expr: cloudg3_deploy_alerts_recent_compensated > 0
+        for: 0m
+        labels:
+          severity: warning
+          category: DESPLIEGUE
+        annotations:
+          summary: "{{ $value }} despliegue(s) revertido(s) (COMPENSATED) recientemente"
+          description: "El despliegue falló en infraestructura y Temporal ejecutó rollback automático en los últimos 10 min."
+          action: "Revisa el motivo en Despliegues en Tiempo Real -> Detalle (ej. `SUBNET_MISSING`, `BASE_MISSING` o SSH) antes de que el usuario reintente."
+
+      - alert: DeployAtascado
+        expr: cloudg3_deploy_alerts_stuck_in_progress > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: DESPLIEGUE
+        annotations:
+          summary: "{{ $value }} despliegue(s) en IN_PROGRESS por más de 5 minutos"
+          description: "Un workflow supera la duración normal esperada de ejecución."
+          action: "Inspecciona en Despliegues en Tiempo Real -> Detalle qué actividad Temporal está pendiente y reinicia el worker bloqueado si hace falta."
+
+      - alert: AprobacionLenta
+        expr: cloudg3_deploy_alerts_slow_approvals > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: DESPLIEGUE
+        annotations:
+          summary: "{{ $value }} solicitud(es) pendiente(s) de aprobación por más de 15 min"
+          description: "Consumidor(es) de nivel básico esperan validación del operador."
+          action: "Coordina con el operador o revisa la pestaña Aprobaciones para aprobar o rechazar la solicitud."
+
+  - name: cloud_g3_usuarios
+    rules:
+      - alert: UsuarioBloqueado
+        expr: cloudg3_user_alerts_blocked_users > 0
+        for: 0m
+        labels:
+          severity: warning
+          category: USUARIOS
+        annotations:
+          summary: "{{ $value }} cuenta(s) de usuario en estado BLOCKED"
+          description: "Existen usuarios bloqueados que no pueden iniciar sesión ni operar slices."
+          action: "Verifica en Usuarios si el bloqueo fue administrativo o por incidencias y cámbialo a ACTIVE si corresponde."
+
+      - alert: CuotaAlta
+        expr: cloudg3_user_quota_used_pct >= 90
+        for: 1m
+        labels:
+          severity: warning
+          category: USUARIOS
+        annotations:
+          summary: "Consumidor {{ $labels.codigo }} ({{ $labels.nivel }}) al {{ $value }}% de su cuota en {{ $labels.recurso }}"
+          description: "El usuario está cerca de agotar su límite de {{ $labels.recurso }}."
+          action: "Revisa en Usuarios -> Cuota sus recursos actuales; si requiere más capacidad, asigna un override o evalúa limpieza de slices."

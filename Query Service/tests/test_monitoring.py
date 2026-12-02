@@ -164,7 +164,7 @@ class TestMonitoringIntegration(unittest.TestCase):
             sys.path.insert(0, str(QS_ROOT))
         from fastapi.testclient import TestClient
         from app import api, config, main
-        from app.schemas import DeploymentMonitorItem, TemporalQueueStatus
+        from app.schemas import AlertRuleItem, DeploymentMonitorItem, TemporalQueueStatus
 
         fake_item = DeploymentMonitorItem(
             id=11,
@@ -213,7 +213,26 @@ class TestMonitoringIntegration(unittest.TestCase):
             return True, [TemporalQueueStatus(queue="openstack-queue", workers_online=1, identities=["1@os"])]
 
         async def _prom():
-            return {"connected": True, "targets": [], "alerts": [], "app_host": {"cpu_pct": 12.0, "ram_pct": 40.0, "disk_pct": 25.0}, "hosts": [], "containers": [], "openstack_apis": {"nova": True}}
+            return {
+                "connected": True,
+                "targets": [],
+                "alerts": [
+                    AlertRuleItem(
+                        name="NodoDown",
+                        category="INFRA",
+                        severity="critical",
+                        state="firing",
+                        summary="Nodo fisico 5 caido",
+                        description="Sin respuesta SSH",
+                        action="Verificar conexion SSH en 10.20.11.250.",
+                        active_at="2026-12-02T12:00:00Z",
+                    )
+                ],
+                "app_host": {"cpu_pct": 12.0, "ram_pct": 40.0, "disk_pct": 25.0},
+                "hosts": [],
+                "containers": [],
+                "openstack_apis": {"nova": True},
+            }
 
         async def _timeline(wf_id):
             return {"connected": True, "run_id": "run-1", "status": "COMPLETED", "pending": [], "steps": []}
@@ -236,6 +255,8 @@ class TestMonitoringIntegration(unittest.TestCase):
                     ov_body = r_ov.json()
                     self.assertTrue(ov_body["prometheus_connected"])
                     self.assertEqual(ov_body["public_ips_used"], 1)
+                    self.assertEqual(ov_body["alerts"][0]["category"], "INFRA")
+                    self.assertEqual(ov_body["alerts"][0]["action"], "Verificar conexion SSH en 10.20.11.250.")
 
                     r_list = client.get("/cruds/monitoring/deployments", headers={**hdr_base, "X-User-Role": "admin"})
                     self.assertEqual(r_list.status_code, 200)
@@ -246,6 +267,87 @@ class TestMonitoringIntegration(unittest.TestCase):
                     self.assertEqual(r_det.json()["run_id"], "run-1")
         finally:
             main.app.dependency_overrides.clear()
+
+    def test_clean_template_and_alert_metadata_mapping(self):
+        _ensure_stub_deps()
+        if str(QS_ROOT) not in sys.path:
+            sys.path.insert(0, str(QS_ROOT))
+        from app import monitoring
+
+        self.assertEqual(
+            monitoring._clean_template("Servicio {{ $labels.job }} al {{ $value }}%"),
+            "Servicio [job] al N%",
+        )
+
+        class _Resp:
+            def __init__(self, payload):
+                self.status_code = 200
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeHttp:
+            async def get(self, url, params=None):
+                if url == "/api/v1/targets":
+                    return _Resp({"data": {"activeTargets": []}})
+                if url == "/api/v1/rules":
+                    return _Resp(
+                        {
+                            "data": {
+                                "groups": [
+                                    {
+                                        "rules": [
+                                            {
+                                                "type": "alerting",
+                                                "name": "DeployFallido",
+                                                "state": "firing",
+                                                "labels": {"severity": "critical", "category": "DESPLIEGUE"},
+                                                "annotations": {},
+                                                "alerts": [
+                                                    {
+                                                        "activeAt": "2026-12-02T14:00:00Z",
+                                                        "annotations": {
+                                                            "summary": "1 despliegue FAILED",
+                                                            "description": "Slice INCONSISTENT.",
+                                                            "action": "Revisar Temporal en Detalle.",
+                                                        },
+                                                    }
+                                                ],
+                                            },
+                                            {
+                                                "type": "alerting",
+                                                "name": "CuotaAlta",
+                                                "state": "inactive",
+                                                "labels": {"severity": "warning", "category": "USUARIOS"},
+                                                "annotations": {
+                                                    "summary": "Consumidor {{ $labels.codigo }} al {{ $value }}%",
+                                                    "description": "Cerca del limite de {{ $labels.recurso }}.",
+                                                    "action": "Revisar cuota del consumidor.",
+                                                },
+                                                "alerts": [],
+                                            },
+                                        ]
+                                    }
+                                ]
+                            }
+                        }
+                    )
+                return _Resp({"status": "success", "data": {"result": []}})
+
+        with mock.patch.object(monitoring, "_get_http", return_value=_FakeHttp()):
+            snap = asyncio.run(monitoring.fetch_prometheus_snapshot())
+
+        self.assertTrue(snap["connected"])
+        self.assertEqual(len(snap["alerts"]), 2)
+        firing, inactive = snap["alerts"]
+        self.assertEqual(firing.category, "DESPLIEGUE")
+        self.assertEqual(firing.action, "Revisar Temporal en Detalle.")
+        self.assertEqual(firing.active_at, "2026-12-02T14:00:00Z")
+        self.assertEqual(inactive.category, "USUARIOS")
+        self.assertEqual(inactive.summary, "Consumidor [codigo] al N%")
+        self.assertEqual(inactive.description, "Cerca del limite de [recurso].")
+        self.assertEqual(inactive.action, "Revisar cuota del consumidor.")
 
 
 if __name__ == "__main__":

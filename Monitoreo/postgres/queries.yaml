@@ -171,3 +171,105 @@ cloudg3_public_ips:
     - used:
         usage: "GAUGE"
         description: "Cantidad de IPs publicas asignadas en uso"
+
+cloudg3_deploy_alerts:
+  query: >
+    SELECT
+      (SELECT COUNT(*) FROM slices.deployment WHERE estado = 'FAILED' AND finished_at > now() - interval '10 minutes')::float8 AS recent_failed,
+      (SELECT COUNT(*) FROM slices.deployment WHERE estado = 'COMPENSATED' AND finished_at > now() - interval '10 minutes')::float8 AS recent_compensated,
+      (SELECT COUNT(*) FROM slices.deployment WHERE estado = 'IN_PROGRESS' AND created_at < now() - interval '5 minutes')::float8 AS stuck_in_progress,
+      (SELECT COUNT(*) FROM slices.solicitud_aprobacion WHERE estado IN ('PENDING', 'VALIDATING') AND fecha_sol < now() - interval '15 minutes')::float8 AS slow_approvals
+  metrics:
+    - recent_failed:
+        usage: "GAUGE"
+        description: "Despliegues FAILED en los ultimos 10 minutos"
+    - recent_compensated:
+        usage: "GAUGE"
+        description: "Despliegues COMPENSATED en los ultimos 10 minutos"
+    - stuck_in_progress:
+        usage: "GAUGE"
+        description: "Despliegues en IN_PROGRESS por mas de 5 minutos"
+    - slow_approvals:
+        usage: "GAUGE"
+        description: "Solicitudes pendientes sin atencion por mas de 15 minutos"
+
+cloudg3_user_alerts:
+  query: >
+    SELECT
+      (SELECT COUNT(*) FROM auth.usuario WHERE estado = 'BLOCKED')::float8 AS blocked_users,
+      (SELECT COUNT(DISTINCT usuario_id) FROM auth.refresh_token WHERE revocado_en IS NULL AND expira_en > now())::float8 AS active_sessions
+  metrics:
+    - blocked_users:
+        usage: "GAUGE"
+        description: "Usuarios actualmente en estado BLOCKED"
+    - active_sessions:
+        usage: "GAUGE"
+        description: "Usuarios con sesion refresh activa"
+
+cloudg3_user_quota:
+  query: >
+    WITH used AS (
+      SELECT s.usuario_id,
+             COALESCE(SUM(f.vcpu), 0) AS vcpu,
+             COALESCE(SUM(f.vram_mb), 0) AS ram_mb,
+             COALESCE(SUM(f.vdisk_mb), 0) AS disk_mb
+      FROM slices.slice s
+      JOIN slices.slice_nodo sn ON sn.slice_id = s.id
+      JOIN slices.flavor f ON sn.flavor_id = f.id
+      WHERE s.estado IN ('RUNNING', 'UPDATING')
+        AND sn.estado_nodo IN ('RUNNING', 'PENDING')
+      GROUP BY s.usuario_id
+    ),
+    pend AS (
+      SELECT d.solicitado_por AS usuario_id,
+             COALESCE(SUM(f.vcpu), 0) AS vcpu,
+             COALESCE(SUM(f.vram_mb), 0) AS ram_mb,
+             COALESCE(SUM(f.vdisk_mb), 0) AS disk_mb
+      FROM slices.deployment d
+      JOIN slices.slice s ON d.slice_id = s.id
+      JOIN slices.slice_nodo sn ON sn.defin_version_id = d.target_version_id
+      JOIN slices.flavor f ON sn.flavor_id = f.id
+      WHERE d.estado IN ('PENDING', 'IN_PROGRESS')
+        AND s.estado NOT IN ('RUNNING', 'UPDATING')
+      GROUP BY d.solicitado_por
+    ),
+    calc AS (
+      SELECT
+        u.codigo::text AS codigo,
+        COALESCE(n.nombre, 'basico')::text AS nivel,
+        c.recurso::text AS recurso,
+        COALESCE(co.prometido, c.prometido)::float8 AS limit_val,
+        (CASE c.recurso
+          WHEN 'vcpu' THEN COALESCE(us.vcpu, 0) + COALESCE(pe.vcpu, 0)
+          WHEN 'ram_mb' THEN COALESCE(us.ram_mb, 0) + COALESCE(pe.ram_mb, 0)
+          WHEN 'disk_mb' THEN COALESCE(us.disk_mb, 0) + COALESCE(pe.disk_mb, 0)
+          ELSE 0
+        END)::float8 AS used_val
+      FROM auth.usuario u
+      JOIN auth.rol r ON r.id = u.rol_id AND r.nombre = 'consumidor'
+      LEFT JOIN auth.nivel n ON n.id = u.nivel_id
+      JOIN auth.cuota c ON c.nivel_id = u.nivel_id
+      LEFT JOIN auth.cuota_override co ON co.usuario_id = u.id AND co.recurso = c.recurso
+      LEFT JOIN used us ON us.usuario_id = u.id
+      LEFT JOIN pend pe ON pe.usuario_id = u.id
+      WHERE u.estado = 'ACTIVE'
+    )
+    SELECT
+      codigo,
+      nivel,
+      recurso,
+      CASE WHEN limit_val > 0 THEN ROUND(((used_val / limit_val) * 100)::numeric, 1)::float8 ELSE 0::float8 END AS used_pct
+    FROM calc
+  metrics:
+    - codigo:
+        usage: "LABEL"
+        description: "Codigo del usuario consumidor"
+    - nivel:
+        usage: "LABEL"
+        description: "Nivel del consumidor (basico o avanzado)"
+    - recurso:
+        usage: "LABEL"
+        description: "Recurso de cuota (vcpu, ram_mb, disk_mb)"
+    - used_pct:
+        usage: "GAUGE"
+        description: "Porcentaje de cuota utilizada y reservada por consumidor"

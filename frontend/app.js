@@ -1870,6 +1870,7 @@ async function viewMonitoring(main) {
 
     const tab = S.cache.monTab || "overview";
     const depFilter = S.cache.monDepFilter ?? "";
+    const alertCat = S.cache.monAlertCat ?? "";
     const grafanaDash = {
         "g-temporal": { uid: "cloudg3-temporal", label: "Grafana: Orquestación" },
         "g-capacidad": { uid: "cloudg3-capacidad", label: "Grafana: Capacidad" },
@@ -2068,19 +2069,35 @@ async function viewMonitoring(main) {
                     </tr>`).join("")}</tbody></table></div>` : `<div class="empty">No hay despliegues para este filtro.</div>`}
                 </div>`;
         } else if (activeTab === "alerts") {
-            const alerts = ov.alerts || [];
+            const allAlerts = ov.alerts || [];
+            const activeCat = S.cache.monAlertCat ?? "";
+            const stateRank = s => (s === "firing" ? 0 : s === "pending" ? 1 : 2);
+            const catBadges = { PLATAFORMA: "b-blue", INFRA: "b-purple", CAPACIDAD: "b-yellow", DESPLIEGUE: "b-orange", USUARIOS: "b-gray" };
+            const catTabs = [["", "Todas"], ["DESPLIEGUE", "DESPLIEGUE"], ["USUARIOS", "USUARIOS"], ["INFRA", "INFRA"], ["CAPACIDAD", "CAPACIDAD"], ["PLATAFORMA", "PLATAFORMA"]];
+            const alerts = allAlerts
+                .filter(a => !activeCat || a.category === activeCat)
+                .slice()
+                .sort((a, b) => stateRank(a.state) - stateRank(b.state));
             bodyHtml = `
                 <div class="card">
                     <div class="card-head"><h3>Reglas de Alerta (Prometheus)</h3><span class="badge ${firingAlerts.length ? "b-red" : "b-green"}">${firingAlerts.length} activas</span></div>
+                    <div class="tabs" style="margin-bottom:12px">${catTabs.map(([id, lbl]) => `<button class="tab ${id === activeCat ? "active" : ""}" data-alert-cat="${esc(id)}">${esc(lbl)}</button>`).join("")}</div>
                     ${alerts.length ? `<div class="table-wrap"><table><thead><tr>
-                        <th>Alerta</th><th>Severidad</th><th>Estado</th><th>Resumen</th><th>Detalle</th>
-                    </tr></thead><tbody>${alerts.map(a => `<tr>
-                        <td><strong>${esc(a.name)}</strong></td>
-                        <td><span class="badge ${a.severity === "critical" ? "b-red" : "b-yellow"}">${esc(a.severity)}</span></td>
-                        <td>${a.state === "firing" ? badge("FIRING") : a.state === "pending" ? badge("PENDING") : `<span class="badge b-green">OK</span>`}</td>
-                        <td>${esc(a.summary || "—")}</td>
-                        <td class="muted">${esc(a.description || "—")}</td>
-                    </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Prometheus no reportó reglas configuradas todavía.</div>`}
+                        <th>Categoría</th><th>Alerta</th><th>Severidad</th><th>Estado</th><th>Resumen</th><th>Detalle</th>
+                    </tr></thead><tbody>${alerts.map(a => {
+                        const isActive = a.state === "firing" || a.state === "pending";
+                        const actionNote = isActive && a.action
+                            ? `<div style="margin-top:6px;padding:6px 10px;border-left:3px solid ${a.severity === "critical" ? "var(--red)" : "var(--yellow)"};background:${a.severity === "critical" ? "rgba(239,68,68,.08)" : "rgba(245,158,11,.08)"};border-radius:4px;font-size:12px;color:var(--text)"><strong>Acción recomendada:</strong> ${esc(a.action)}</div>`
+                            : "";
+                        return `<tr>
+                            <td><span class="badge ${catBadges[a.category] || "b-gray"}">${esc(a.category || "GENERAL")}</span></td>
+                            <td><strong>${esc(a.name)}</strong></td>
+                            <td><span class="badge ${a.severity === "critical" ? "b-red" : "b-yellow"}">${esc(a.severity)}</span></td>
+                            <td>${a.state === "firing" ? badge("FIRING") : a.state === "pending" ? badge("PENDING") : `<span class="badge b-green">OK</span>`}</td>
+                            <td>${esc(a.summary || "—")}</td>
+                            <td class="muted"><div>${esc(a.description || "—")}</div>${actionNote}</td>
+                        </tr>`;
+                    }).join("")}</tbody></table></div>` : `<div class="empty">${allAlerts.length ? "No hay alertas para esta categoría." : "Prometheus no reportó reglas configuradas todavía."}</div>`}
                 </div>`;
         } else if (grafanaDash[activeTab]) {
             const d = grafanaDash[activeTab];
@@ -2124,6 +2141,10 @@ async function viewMonitoring(main) {
             S.cache.monSelectedDep = null;
             renderMonitoring().catch(err => toast(errorText(err), "err"));
         });
+        $$("[data-alert-cat]", main).forEach(b => b.onclick = () => {
+            S.cache.monAlertCat = b.dataset.alertCat;
+            renderMonitoring().catch(err => toast(errorText(err), "err"));
+        });
         $$("[data-inspect-dep]", main).forEach(b => b.onclick = () => {
             S.cache.monSelectedDep = Number(b.dataset.inspectDep);
             renderMonitoring().catch(err => toast(errorText(err), "err"));
@@ -2136,6 +2157,7 @@ async function viewMonitoring(main) {
 
     S.cache.monTab = tab;
     S.cache.monDepFilter = depFilter;
+    S.cache.monAlertCat = alertCat;
     await renderMonitoring();
     startPolling(() => {
         if (S.view !== "monitoring") return;

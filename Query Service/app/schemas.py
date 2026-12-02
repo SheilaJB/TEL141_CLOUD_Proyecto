@@ -226,10 +226,12 @@ class ContainerMetric(BaseModel):
 
 class AlertRuleItem(BaseModel):
     name: str
+    category: str = "GENERAL"
     severity: str
     state: str
     summary: str
     description: str
+    action: Optional[str] = None
     active_at: Optional[str] = None
 
 

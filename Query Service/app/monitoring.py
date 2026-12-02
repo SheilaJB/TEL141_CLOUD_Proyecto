@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -320,6 +321,11 @@ def _val(item: Dict[str, Any], default: float = 0.0) -> float:
         return default
 
 
+def _clean_template(text: str) -> str:
+    cleaned = re.sub(r"\{\{\s*\$labels\.([a-zA-Z0-9_]+)\s*\}\}", r"[\1]", text)
+    return re.sub(r"\{\{\s*\$value\s*\}\}", "N", cleaned)
+
+
 async def fetch_prometheus_snapshot() -> Dict[str, Any]:
     """Query Prometheus for target health, app metrics, physical hosts, containers and alerts."""
     http = _get_http()
@@ -365,6 +371,7 @@ async def fetch_prometheus_snapshot() -> Dict[str, Any]:
                     continue
                 active_alerts = rule.get("alerts") or []
                 state = rule.get("state", "inactive")
+                labels = rule.get("labels", {})
                 ann = rule.get("annotations", {})
                 active_at = None
                 if active_alerts:
@@ -373,10 +380,12 @@ async def fetch_prometheus_snapshot() -> Dict[str, Any]:
                 alerts.append(
                     AlertRuleItem(
                         name=rule.get("name", ""),
-                        severity=rule.get("labels", {}).get("severity", "warning"),
+                        category=labels.get("category", "GENERAL"),
+                        severity=labels.get("severity", "warning"),
                         state=state,
-                        summary=ann.get("summary", ""),
-                        description=ann.get("description", ""),
+                        summary=_clean_template(ann.get("summary", "")),
+                        description=_clean_template(ann.get("description", "")),
+                        action=_clean_template(ann.get("action", "")) or None,
                         active_at=active_at,
                     )
                 )

@@ -34,9 +34,10 @@ const BADGES = {
     RUNNING: "b-green", ACTIVE: "b-green", COMPLETED: "b-green", APPROVED: "b-green",
     DRAFT: "b-gray", ARCHIVED: "b-gray", ELIMINATED: "b-gray", DELETED: "b-gray", INACTIVE: "b-gray",
     PENDING: "b-yellow", VALIDATING: "b-yellow", APPROVAL_PENDING: "b-yellow",
-    UPDATING: "b-blue", DEPLOYING: "b-blue", IN_PROGRESS: "b-blue",
+    UPDATING: "b-blue", DEPLOYING: "b-blue", IN_PROGRESS: "b-blue", DEPLOY: "b-blue",
+    UPDATE: "b-yellow",
     STOPPED: "b-orange", COMPENSATED: "b-orange", INCONSISTENT: "b-orange", SCHEDULED: "b-gray",
-    FAILED: "b-red", REJECTED: "b-red", REJECTED_BY_OPERATOR: "b-red", REJECTED_BY_SYSTEM: "b-red", BLOCKED: "b-red",
+    FAILED: "b-red", REJECTED: "b-red", REJECTED_BY_OPERATOR: "b-red", REJECTED_BY_SYSTEM: "b-red", BLOCKED: "b-red", DESTROY: "b-red",
     FIRING: "b-red", TIMED_OUT: "b-red",
 };
 
@@ -179,13 +180,12 @@ const NAV = {
         ["users", "Usuarios", "♟"],
     ],
     admin: [
-        ["home", "Inicio", "⌂"],
+        ["monitoring", "Monitoreo", "◉"],
         ["approvals", "Aprobaciones", "✓"],
         ["slices", "Slices", "◫"],
         ["servers", "Servidores", "▤"],
         ["users", "Usuarios", "♟"],
         ["catalog", "Catálogo", "☰"],
-        ["monitoring", "Monitoreo", "◉"],
     ],
 };
 
@@ -234,7 +234,7 @@ async function login(e) {
         Object.assign(S, { token: data.access_token, refresh: data.refresh_token, rol: data.rol, nivel: data.nivel, codigo, cache: {} });
         ["token", "refresh", "rol", "nivel", "codigo"].forEach(k => sessionStorage.setItem(k, S[k] ?? ""));
         renderShell();
-        go("home");
+        go(S.rol === "admin" ? "monitoring" : "home");
     } catch (err) {
         const msgs = { 401: "Código o contraseña incorrectos.", 403: "Usuario inactivo o bloqueado.", 429: "Demasiados intentos, espera un minuto." };
         $("#login-error").textContent = msgs[err.status] || (err.status ? errorText(err) : "No hay conexión con el API Gateway.");
@@ -2030,7 +2030,7 @@ async function viewMonitoring(main) {
                         </div>
                         <p class="muted">Usuario: ${esc(depDetail.usuario_codigo)} · Cluster: ${esc(depDetail.cluster)} (${esc(depDetail.zona)}) · Workflow: <code>${esc(depDetail.workflow_id || "—")}</code></p>
                         ${renderDeployStepper(depDetail)}
-                        ${depDetail.error_message ? `<div class="card" style="border-color:var(--red);background:rgba(248,81,73,.07);margin-bottom:14px"><strong style="color:var(--red)">Detalle del fallo:</strong> <span>${esc(depDetail.error_message)}</span></div>` : ""}
+                        ${["FAILED", "COMPENSATED", "REJECTED"].includes(depDetail.estado) && depDetail.error_message ? `<div class="card" style="border-color:var(--red);background:rgba(248,81,73,.07);margin-bottom:14px"><strong style="color:var(--red)">Detalle del fallo:</strong> <span>${esc(depDetail.error_message)}</span></div>` : ""}
                         <h4 style="margin-bottom:8px;font-size:13px;color:var(--muted)">Historial de actividades en Temporal (${depDetail.steps.length})</h4>
                         ${depDetail.steps.length ? `<div class="table-wrap"><table><thead><tr>
                             <th>Evento</th><th>Actividad</th><th>Cola Temporal</th><th>Worker</th><th>Estado</th><th>Intento</th><th>Duración</th><th>Error</th>
@@ -2172,5 +2172,5 @@ $("#modal").addEventListener("click", e => { if (e.target.id === "modal") $("#mo
 
 if (S.token) {
     renderShell();
-    go("home");
+    go(S.rol === "admin" ? "monitoring" : "home");
 }

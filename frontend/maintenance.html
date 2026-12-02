@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cloud G3 · Plataforma en mantenimiento</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --card: #161b22;
+            --border: #30363d;
+            --text: #e6edf3;
+            --muted: #8b949e;
+            --primary: #58a6ff;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            padding: 24px;
+        }
+        .card {
+            max-width: 460px;
+            width: 100%;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 36px 28px;
+            text-align: center;
+        }
+        .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            background: rgba(88, 166, 255, 0.14);
+            color: var(--primary);
+            margin-bottom: 16px;
+        }
+        h1 { font-size: 22px; margin-bottom: 10px; }
+        p { color: var(--muted); font-size: 14px; line-height: 1.55; margin-bottom: 24px; }
+        button {
+            background: var(--primary);
+            color: #0d1117;
+            border: 0;
+            border-radius: 8px;
+            padding: 10px 20px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        button:hover { opacity: 0.9; }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:14px">
+            <rect x="2" y="3" width="20" height="7" rx="2"/>
+            <rect x="2" y="14" width="20" height="7" rx="2"/>
+            <line x1="6" y1="6.5" x2="6.01" y2="6.5"/>
+            <line x1="6" y1="17.5" x2="6.01" y2="17.5"/>
+        </svg>
+        <div class="badge">Cloud G3 · Mantenimiento</div>
+        <h1>Servicio temporalmente no disponible</h1>
+        <p>Estamos realizando tareas de mantenimiento o reiniciando un servicio interno. Por favor, espera unos segundos e intenta nuevamente.</p>
+        <button type="button" onclick="location.reload()">Reintentar</button>
+    </main>
+</body>
+</html>

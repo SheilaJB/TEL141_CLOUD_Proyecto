@@ -1899,8 +1899,13 @@ async function viewMonitoring(main) {
         if (S.view !== "monitoring") return;
 
         let depDetail = null;
+        let depDetailErr = null;
         if (activeTab === "deployments" && S.cache.monSelectedDep) {
-            depDetail = await get(`/cruds/monitoring/deployments/${S.cache.monSelectedDep}`).catch(() => null);
+            try {
+                depDetail = await get(`/cruds/monitoring/deployments/${S.cache.monSelectedDep}`);
+            } catch (err) {
+                depDetailErr = errorText(err);
+            }
         }
 
         const targetsUp = (ov.targets || []).filter(t => t.up).length;
@@ -2007,11 +2012,45 @@ async function viewMonitoring(main) {
                 </div>`;
         } else if (activeTab === "deployments") {
             const depStates = ["", "IN_PROGRESS", "PENDING", "COMPLETED", "COMPENSATED", "FAILED", "REJECTED"];
+            const detailCardHtml = depDetailErr
+                ? `<div class="card" style="border-color:var(--red)"><div class="card-head"><h3>No se pudo cargar el detalle</h3><button class="btn small" id="close-dep-detail">Cerrar</button></div><p class="error">${esc(depDetailErr)}</p></div>`
+                : depDetail
+                    ? `<div class="card" style="border-color:var(--primary)">
+                        <div class="card-head">
+                            <div class="actions" style="align-items:center">
+                                <h3>Despliegue #${depDetail.id} · ${esc(depDetail.slice_nombre)}</h3>
+                                ${badge(depDetail.estado)}
+                                ${depDetail.temporal_status ? `<span class="badge b-purple">Temporal: ${esc(depDetail.temporal_status)}</span>` : ""}
+                            </div>
+                            <div class="actions">
+                                ${depDetail.workflow_id ? `<a class="btn small" href="${esc(`${temporalUrl}/namespaces/default/workflows/${encodeURIComponent(depDetail.workflow_id)}${depDetail.run_id ? `/${encodeURIComponent(depDetail.run_id)}` : ""}/history`)}" target="_blank" rel="noopener">Abrir en Temporal UI ↗</a>` : ""}
+                                <button class="btn small" id="close-dep-detail">Cerrar</button>
+                            </div>
+                        </div>
+                        <p class="muted">Usuario: ${esc(depDetail.usuario_codigo)} · Cluster: ${esc(depDetail.cluster)} (${esc(depDetail.zona)}) · Workflow: <code>${esc(depDetail.workflow_id || "—")}</code></p>
+                        ${renderDeployStepper(depDetail)}
+                        ${depDetail.error_message ? `<div class="card" style="border-color:var(--red);background:rgba(248,81,73,.07);margin-bottom:14px"><strong style="color:var(--red)">Detalle del fallo:</strong> <span>${esc(depDetail.error_message)}</span></div>` : ""}
+                        <h4 style="margin-bottom:8px;font-size:13px;color:var(--muted)">Historial de actividades en Temporal (${depDetail.steps.length})</h4>
+                        ${depDetail.steps.length ? `<div class="table-wrap"><table><thead><tr>
+                            <th>Evento</th><th>Actividad</th><th>Cola Temporal</th><th>Worker</th><th>Estado</th><th>Intento</th><th>Duración</th><th>Error</th>
+                        </tr></thead><tbody>${depDetail.steps.map(s => `<tr>
+                            <td>#${s.event_id}</td>
+                            <td><strong>${esc(s.activity_type)}</strong> <span class="muted">(${esc(s.activity_id)})</span></td>
+                            <td><span class="badge ${s.task_queue === "openstack-queue" ? "b-purple" : s.task_queue === "linux-queue" ? "b-blue" : "b-gray"}">${esc(s.task_queue)}</span></td>
+                            <td class="muted">${esc(s.worker_identity || "—")}</td>
+                            <td>${badge(s.status)}</td>
+                            <td>${s.attempt}</td>
+                            <td>${s.duration_ms != null ? `${s.duration_ms} ms` : "—"}</td>
+                            <td>${s.error ? `<span style="color:var(--red)">${esc(s.error)}</span>` : `<span class="muted">—</span>`}</td>
+                        </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Sin eventos de actividad disponibles desde Temporal todavía.</div>`}
+                    </div>`
+                    : "";
             bodyHtml = `
                 <div class="page-head" style="margin-bottom:14px">
                     <div class="tabs" style="margin-bottom:0">${depStates.map(s => `<button class="tab ${s === activeFilter ? "active" : ""}" data-dep-f="${s}">${s || "Todos"}</button>`).join("")}</div>
                     <span class="muted">Actualización automática cada 5 s · Seguimiento en vivo desde Temporal + PostgreSQL</span>
                 </div>
+                ${detailCardHtml}
                 <div class="card">
                     ${(deps || []).length ? `<div class="table-wrap"><table><thead><tr>
                         <th>#</th><th>Slice</th><th>Usuario</th><th>Cluster / Zona</th><th>Tipo</th><th>Estado</th><th>Actividad Temporal</th><th>Avance</th><th>Duración</th><th></th>
@@ -2025,38 +2064,9 @@ async function viewMonitoring(main) {
                         <td>${d.current_activity ? `<span class="badge b-blue">${esc(d.current_activity)}</span>` : d.temporal_status ? badge(d.temporal_status) : `<span class="muted">${esc(d.workflow_id || "—")}</span>`}</td>
                         <td class="muted">${d.links_created}/${d.links_total} enl · ${d.ports_attached}/${d.ports_total} pto · ${d.nodes_running}/${d.nodes_total} VMs</td>
                         <td>${d.duration_seconds != null ? `${d.duration_seconds}s` : "—"}</td>
-                        <td><button class="btn small ${S.cache.monSelectedDep === d.id ? "primary" : ""}" data-inspect-dep="${d.id}">Detalle</button></td>
+                        <td><button class="btn small ${S.cache.monSelectedDep === d.id ? "primary" : ""}" data-inspect-dep="${d.id}">${S.cache.monSelectedDep === d.id ? "Viendo" : "Detalle"}</button></td>
                     </tr>`).join("")}</tbody></table></div>` : `<div class="empty">No hay despliegues para este filtro.</div>`}
-                </div>
-                ${depDetail ? `<div class="card" style="border-color:var(--primary)">
-                    <div class="card-head">
-                        <div class="actions" style="align-items:center">
-                            <h3>Despliegue #${depDetail.id} · ${esc(depDetail.slice_nombre)}</h3>
-                            ${badge(depDetail.estado)}
-                            ${depDetail.temporal_status ? `<span class="badge b-purple">Temporal: ${esc(depDetail.temporal_status)}</span>` : ""}
-                        </div>
-                        <div class="actions">
-                            ${depDetail.workflow_id ? `<a class="btn small" href="${esc(`${temporalUrl}/namespaces/default/workflows/${encodeURIComponent(depDetail.workflow_id)}${depDetail.run_id ? `/${encodeURIComponent(depDetail.run_id)}` : ""}/history`)}" target="_blank" rel="noopener">Abrir en Temporal UI ↗</a>` : ""}
-                            <button class="btn small" id="close-dep-detail">Cerrar</button>
-                        </div>
-                    </div>
-                    <p class="muted">Usuario: ${esc(depDetail.usuario_codigo)} · Cluster: ${esc(depDetail.cluster)} (${esc(depDetail.zona)}) · Workflow: <code>${esc(depDetail.workflow_id || "—")}</code></p>
-                    ${renderDeployStepper(depDetail)}
-                    ${depDetail.error_message ? `<div class="card" style="border-color:var(--red);background:rgba(248,81,73,.07);margin-bottom:14px"><strong style="color:var(--red)">Detalle del fallo:</strong> <span>${esc(depDetail.error_message)}</span></div>` : ""}
-                    <h4 style="margin-bottom:8px;font-size:13px;color:var(--muted)">Historial de actividades en Temporal (${depDetail.steps.length})</h4>
-                    ${depDetail.steps.length ? `<div class="table-wrap"><table><thead><tr>
-                        <th>Evento</th><th>Actividad</th><th>Cola Temporal</th><th>Worker</th><th>Estado</th><th>Intento</th><th>Duración</th><th>Error</th>
-                    </tr></thead><tbody>${depDetail.steps.map(s => `<tr>
-                        <td>#${s.event_id}</td>
-                        <td><strong>${esc(s.activity_type)}</strong> <span class="muted">(${esc(s.activity_id)})</span></td>
-                        <td><span class="badge ${s.task_queue === "openstack-queue" ? "b-purple" : s.task_queue === "linux-queue" ? "b-blue" : "b-gray"}">${esc(s.task_queue)}</span></td>
-                        <td class="muted">${esc(s.worker_identity || "—")}</td>
-                        <td>${badge(s.status)}</td>
-                        <td>${s.attempt}</td>
-                        <td>${s.duration_ms != null ? `${s.duration_ms} ms` : "—"}</td>
-                        <td>${s.error ? `<span style="color:var(--red)">${esc(s.error)}</span>` : `<span class="muted">—</span>`}</td>
-                    </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Sin eventos de actividad disponibles desde Temporal todavía.</div>`}
-                </div>` : ""}`;
+                </div>`;
         } else if (activeTab === "alerts") {
             const alerts = ov.alerts || [];
             bodyHtml = `

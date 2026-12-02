@@ -4,12 +4,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import router as cruds_router
 from app.db import close_db_pool, init_db_pool
+from app.monitoring import close_monitoring_clients
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db_pool()
     yield
+    await close_monitoring_clients()
     await close_db_pool()
 
 

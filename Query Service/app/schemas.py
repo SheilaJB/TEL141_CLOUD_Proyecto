@@ -170,3 +170,137 @@ class ClusterMetrics(BaseModel):
     total_vcpu_allocated: int
     total_vram_mb_allocated: int
     total_vdisk_mb_allocated: int
+
+
+class ServiceHealthItem(BaseModel):
+    job: str
+    instance: str
+    up: bool
+    last_error: Optional[str] = None
+
+
+class TemporalQueueStatus(BaseModel):
+    queue: str
+    workers_online: int
+    identities: List[str] = []
+
+
+class DeploymentStateCount(BaseModel):
+    estado: str
+    total: int
+
+
+class ClusterCapacityMonitor(BaseModel):
+    zona: str
+    cluster: str
+    servers_total: int
+    servers_up: int
+    reserved_cpu_pct: float
+    reserved_ram_pct: float
+    reserved_disk_pct: float
+    real_cpu_pct: Optional[float] = None
+    real_ram_pct: Optional[float] = None
+    real_disk_pct: Optional[float] = None
+    vms_running_real: Optional[int] = None
+
+
+class HostRuntimeMetric(BaseModel):
+    host_id: str
+    ip: str
+    zona: str
+    cluster: str
+    role: str
+    up: bool
+    cpu_pct: float
+    ram_pct: float
+    disk_pct: float
+    load1: float
+    vms_running: int
+
+
+class ContainerMetric(BaseModel):
+    name: str
+    ram_mb: float
+    cpu_pct: float
+
+
+class AlertRuleItem(BaseModel):
+    name: str
+    severity: str
+    state: str
+    summary: str
+    description: str
+    active_at: Optional[str] = None
+
+
+class MonitoringOverview(BaseModel):
+    prometheus_connected: bool
+    temporal_connected: bool
+    targets: List[ServiceHealthItem] = []
+    queues: List[TemporalQueueStatus] = []
+    deployments_by_state: List[DeploymentStateCount] = []
+    success_rate_pct: float = 0.0
+    public_ips_used: int = 0
+    public_ips_total: int = 253
+    app_host: Optional[Dict[str, float]] = None
+    zones: List[ClusterCapacityMonitor] = []
+    hosts: List[HostRuntimeMetric] = []
+    containers: List[ContainerMetric] = []
+    openstack_apis: Dict[str, bool] = {}
+    alerts: List[AlertRuleItem] = []
+
+
+class TemporalPendingActivity(BaseModel):
+    activity_id: str
+    activity_type: str
+    state: str
+    attempt: int
+    worker_identity: Optional[str] = None
+    last_failure: Optional[str] = None
+
+
+class TemporalStepItem(BaseModel):
+    event_id: int
+    activity_id: str
+    activity_type: str
+    task_queue: str
+    worker_identity: Optional[str] = None
+    status: str
+    attempt: int = 1
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    duration_ms: Optional[int] = None
+    error: Optional[str] = None
+
+
+class DeploymentMonitorItem(BaseModel):
+    id: int
+    slice_id: int
+    slice_nombre: str
+    cluster: str
+    zona: str
+    usuario_codigo: str
+    tipo: str
+    estado: str
+    approval_estado: Optional[str] = None
+    workflow_id: Optional[str] = None
+    run_id: Optional[str] = None
+    temporal_status: Optional[str] = None
+    current_activity: Optional[str] = None
+    created_at: datetime
+    finished_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+    links_created: int = 0
+    links_total: int = 0
+    ports_attached: int = 0
+    ports_total: int = 0
+    nodes_running: int = 0
+    nodes_total: int = 0
+    error_message: Optional[str] = None
+
+
+class DeploymentMonitorDetail(DeploymentMonitorItem):
+    temporal_connected: bool = False
+    pending_activities: List[TemporalPendingActivity] = []
+    steps: List[TemporalStepItem] = []
+

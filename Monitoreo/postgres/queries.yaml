@@ -1,0 +1,173 @@
+cloudg3_deployments:
+  query: >
+    SELECT
+      d.tipo::text AS tipo,
+      d.estado::text AS estado,
+      COALESCE(c.nombre, 'unknown')::text AS cluster,
+      COUNT(*)::float8 AS total,
+      COALESCE(
+        AVG(EXTRACT(EPOCH FROM (d.finished_at - d.created_at)))
+        FILTER (WHERE d.finished_at IS NOT NULL),
+        0
+      )::float8 AS avg_duration_seconds
+    FROM slices.deployment d
+    JOIN slices.slice s ON s.id = d.slice_id
+    LEFT JOIN slices.cluster c ON c.id = s.cluster_id
+    GROUP BY d.tipo, d.estado, c.nombre
+  metrics:
+    - tipo:
+        usage: "LABEL"
+        description: "Tipo de despliegue (DEPLOY, UPDATE, START, STOP, DESTROY)"
+    - estado:
+        usage: "LABEL"
+        description: "Estado del despliegue (PENDING, IN_PROGRESS, REJECTED, COMPENSATED, COMPLETED, FAILED)"
+    - cluster:
+        usage: "LABEL"
+        description: "Cluster destino (linux, openstack)"
+    - total:
+        usage: "GAUGE"
+        description: "Cantidad total de despliegues por tipo, estado y cluster"
+    - avg_duration_seconds:
+        usage: "GAUGE"
+        description: "Duracion promedio en segundos de despliegues finalizados"
+
+cloudg3_slices:
+  query: >
+    SELECT
+      s.estado::text AS estado,
+      COALESCE(c.nombre, 'unknown')::text AS cluster,
+      COALESCE(z.nombre, 'unknown')::text AS zona,
+      COUNT(*)::float8 AS total
+    FROM slices.slice s
+    LEFT JOIN slices.cluster c ON c.id = s.cluster_id
+    LEFT JOIN slices.zona_disponibilidad z ON z.id = s.zona_id
+    GROUP BY s.estado, c.nombre, z.nombre
+  metrics:
+    - estado:
+        usage: "LABEL"
+        description: "Estado actual del slice"
+    - cluster:
+        usage: "LABEL"
+        description: "Nombre del cluster"
+    - zona:
+        usage: "LABEL"
+        description: "Nombre de la zona de disponibilidad"
+    - total:
+        usage: "GAUGE"
+        description: "Numero de slices por estado, cluster y zona"
+
+cloudg3_nodes:
+  query: >
+    SELECT
+      n.estado_nodo::text AS estado_nodo,
+      COALESCE(c.nombre, 'unknown')::text AS cluster,
+      COALESCE(z.nombre, 'unknown')::text AS zona,
+      COUNT(*)::float8 AS total
+    FROM slices.slice_nodo n
+    JOIN slices.slice s ON s.id = n.slice_id
+    LEFT JOIN slices.cluster c ON c.id = s.cluster_id
+    LEFT JOIN slices.zona_disponibilidad z ON z.id = s.zona_id
+    GROUP BY n.estado_nodo, c.nombre, z.nombre
+  metrics:
+    - estado_nodo:
+        usage: "LABEL"
+        description: "Estado de la VM (PENDING, RUNNING, STOPPED, FAILED, DELETED)"
+    - cluster:
+        usage: "LABEL"
+        description: "Cluster de la VM"
+    - zona:
+        usage: "LABEL"
+        description: "Zona de disponibilidad"
+    - total:
+        usage: "GAUGE"
+        description: "Total de nodos/VMs por estado, cluster y zona"
+
+cloudg3_servers:
+  query: >
+    SELECT
+      srv.id::text AS server_id,
+      host(srv.ip_serv)::text AS ip,
+      COALESCE(z.nombre, 'unknown')::text AS zona,
+      COALESCE(c.nombre, 'unknown')::text AS cluster,
+      srv.estado::text AS estado,
+      srv.total_cpu_cores::float8 AS total_cpu_cores,
+      srv.vcpu_reserved::float8 AS vcpu_reserved,
+      srv.total_ram_mb::float8 AS total_ram_mb,
+      srv.vram_mb_reserved::float8 AS vram_mb_reserved,
+      srv.total_disk_mb::float8 AS total_disk_mb,
+      srv.vdisk_mb_reserved::float8 AS vdisk_mb_reserved,
+      COALESCE(z.cpu_allocation_ratio_default, 1.0)::float8 AS cpu_ratio,
+      COALESCE(z.ram_allocation_ratio_default, 1.0)::float8 AS ram_ratio,
+      COALESCE(z.disk_allocation_ratio_default, 1.0)::float8 AS disk_ratio
+    FROM slices.servidor srv
+    LEFT JOIN slices.zona_disponibilidad z ON z.id = srv.zona_id
+    LEFT JOIN slices.cluster c ON c.id = z.cluster_id
+  metrics:
+    - server_id:
+        usage: "LABEL"
+        description: "ID del servidor fisico"
+    - ip:
+        usage: "LABEL"
+        description: "IP de gestion del servidor"
+    - zona:
+        usage: "LABEL"
+        description: "Zona de disponibilidad"
+    - cluster:
+        usage: "LABEL"
+        description: "Cluster (linux o openstack)"
+    - estado:
+        usage: "LABEL"
+        description: "Estado administrativo del servidor"
+    - total_cpu_cores:
+        usage: "GAUGE"
+        description: "Cores fisicos totales"
+    - vcpu_reserved:
+        usage: "GAUGE"
+        description: "vCPUs reservadas en BD"
+    - total_ram_mb:
+        usage: "GAUGE"
+        description: "RAM total en MB"
+    - vram_mb_reserved:
+        usage: "GAUGE"
+        description: "RAM reservada en MB"
+    - total_disk_mb:
+        usage: "GAUGE"
+        description: "Disco total en MB"
+    - vdisk_mb_reserved:
+        usage: "GAUGE"
+        description: "Disco reservado en MB"
+    - cpu_ratio:
+        usage: "GAUGE"
+        description: "Factor de sobreasignacion de CPU por defecto de la zona"
+    - ram_ratio:
+        usage: "GAUGE"
+        description: "Factor de sobreasignacion de RAM por defecto de la zona"
+    - disk_ratio:
+        usage: "GAUGE"
+        description: "Factor de sobreasignacion de disco por defecto de la zona"
+
+cloudg3_approvals:
+  query: >
+    SELECT
+      estado::text AS estado,
+      COUNT(*)::float8 AS total
+    FROM slices.solicitud_aprobacion
+    GROUP BY estado
+  metrics:
+    - estado:
+        usage: "LABEL"
+        description: "Estado de la solicitud de aprobacion"
+    - total:
+        usage: "GAUGE"
+        description: "Cantidad de solicitudes por estado"
+
+cloudg3_public_ips:
+  query: >
+    SELECT
+      COUNT(*)::float8 AS used
+    FROM slices.slice_enlace_puerto
+    WHERE public = TRUE AND ip IS NOT NULL AND estado <> 'DELETED'
+  metrics:
+    - used:
+        usage: "GAUGE"
+        description: "Cantidad de IPs publicas asignadas en uso"

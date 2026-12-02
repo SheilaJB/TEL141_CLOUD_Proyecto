@@ -16,6 +16,9 @@ class Settings(BaseModel):
     )
     db_pool_min_size: int = int(os.getenv("DB_POOL_MIN_SIZE", "2"))
     db_pool_max_size: int = int(os.getenv("DB_POOL_MAX_SIZE", "10"))
+    prometheus_url: str = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
+    temporal_address: str = os.getenv("TEMPORAL_ADDRESS", "temporal:7233")
+    temporal_namespace: str = os.getenv("TEMPORAL_NAMESPACE", "default")
 
 
 settings = Settings()

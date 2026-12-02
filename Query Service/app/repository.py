@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 import asyncpg
 from app.schemas import (
     ClusterMetrics,
+    DeploymentMonitorItem,
     FlavorResponse,
     ImageResponse,
     QuotaUsage,
@@ -519,3 +520,141 @@ class QueryRepository:
             total_vram_mb_allocated=int(server_stats["total_vram"]) if server_stats else 0,
             total_vdisk_mb_allocated=int(server_stats["total_vdisk"]) if server_stats else 0,
         )
+
+    @staticmethod
+    def _extract_error(raw_error: Any, motivo: Optional[str]) -> Optional[str]:
+        if raw_error:
+            parsed = raw_error
+            if isinstance(raw_error, str):
+                try:
+                    parsed = json.loads(raw_error)
+                except ValueError:
+                    return raw_error
+            if isinstance(parsed, dict):
+                code = parsed.get("code")
+                msg = parsed.get("message")
+                if code and msg:
+                    return f"{code}: {msg}"
+                if msg:
+                    return str(msg)
+        return motivo
+
+    _DEPLOYMENT_SELECT = """
+        SELECT
+            d.id, d.slice_id, s.nombre AS slice_nombre,
+            COALESCE(c.nombre, 'unknown') AS cluster,
+            COALESCE(z.nombre, 'unknown') AS zona,
+            u.codigo AS usuario_codigo,
+            d.tipo, d.estado, d.workflow_id, d.error,
+            d.created_at, d.finished_at,
+            EXTRACT(EPOCH FROM (COALESCE(d.finished_at, now()) - d.created_at))::float8 AS duration_seconds,
+            sa.estado AS approval_estado, sa.motivo AS approval_motivo,
+            (SELECT COUNT(*) FROM slices.slice_enlace e WHERE e.deployment_id = d.id) AS links_total,
+            (SELECT COUNT(*) FROM slices.slice_enlace e WHERE e.deployment_id = d.id AND e.estado = 'CREATED') AS links_created,
+            (SELECT COUNT(*) FROM slices.slice_enlace_puerto p WHERE p.deployment_id = d.id) AS ports_total,
+            (SELECT COUNT(*) FROM slices.slice_enlace_puerto p WHERE p.deployment_id = d.id AND p.estado = 'ATTACHED') AS ports_attached,
+            (SELECT COUNT(*) FROM slices.slice_nodo n WHERE n.deployment_id = d.id) AS nodes_total,
+            (SELECT COUNT(*) FROM slices.slice_nodo n WHERE n.deployment_id = d.id AND n.estado_nodo = 'RUNNING') AS nodes_running
+        FROM slices.deployment d
+        JOIN slices.slice s ON s.id = d.slice_id
+        JOIN auth.usuario u ON u.id = d.solicitado_por
+        LEFT JOIN slices.cluster c ON c.id = s.cluster_id
+        LEFT JOIN slices.zona_disponibilidad z ON z.id = s.zona_id
+        LEFT JOIN LATERAL (
+            SELECT estado, motivo
+            FROM slices.solicitud_aprobacion
+            WHERE deployment_id = d.id
+            ORDER BY id DESC
+            LIMIT 1
+        ) sa ON TRUE
+    """
+
+    def _to_deployment_item(self, r: asyncpg.Record) -> DeploymentMonitorItem:
+        return DeploymentMonitorItem(
+            id=r["id"],
+            slice_id=r["slice_id"],
+            slice_nombre=r["slice_nombre"],
+            cluster=r["cluster"],
+            zona=r["zona"],
+            usuario_codigo=r["usuario_codigo"],
+            tipo=r["tipo"],
+            estado=r["estado"],
+            approval_estado=r["approval_estado"],
+            workflow_id=r["workflow_id"],
+            created_at=r["created_at"],
+            finished_at=r["finished_at"],
+            duration_seconds=round(r["duration_seconds"], 1) if r["duration_seconds"] is not None else None,
+            links_created=r["links_created"],
+            links_total=r["links_total"],
+            ports_attached=r["ports_attached"],
+            ports_total=r["ports_total"],
+            nodes_running=r["nodes_running"],
+            nodes_total=r["nodes_total"],
+            error_message=self._extract_error(r["error"], r["approval_motivo"]),
+        )
+
+    async def list_deployments_monitor(
+        self,
+        *,
+        estado: Optional[str] = None,
+        limit: int = 40,
+    ) -> List[DeploymentMonitorItem]:
+        conditions = []
+        params: List[Any] = []
+        idx = 1
+        if estado:
+            conditions.append(f"d.estado = ${idx}")
+            params.append(estado.upper())
+            idx += 1
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.append(limit)
+        query = f"""
+            {self._DEPLOYMENT_SELECT}
+            {where_clause}
+            ORDER BY d.id DESC
+            LIMIT ${idx}
+        """
+        rows = await self.pool.fetch(query, *params)
+        return [self._to_deployment_item(r) for r in rows]
+
+    async def get_deployment_monitor(self, deployment_id: int) -> Optional[DeploymentMonitorItem]:
+        query = f"""
+            {self._DEPLOYMENT_SELECT}
+            WHERE d.id = $1
+        """
+        r = await self.pool.fetchrow(query, deployment_id)
+        return self._to_deployment_item(r) if r is not None else None
+
+    async def get_zone_capacity_and_deployments(self) -> Dict[str, Any]:
+        dep_rows = await self.pool.fetch(
+            "SELECT estado, COUNT(*)::int AS total FROM slices.deployment GROUP BY estado"
+        )
+        zone_rows = await self.pool.fetch(
+            """
+            SELECT
+                z.nombre AS zona,
+                COALESCE(c.nombre, 'unknown') AS cluster,
+                COUNT(srv.id)::int AS servers_total,
+                COUNT(srv.id) FILTER (WHERE srv.estado = 'ACTIVE')::int AS servers_active,
+                COALESCE(SUM(srv.total_cpu_cores * z.cpu_allocation_ratio_default), 0)::float8 AS cpu_cap,
+                COALESCE(SUM(srv.vcpu_reserved), 0)::float8 AS cpu_res,
+                COALESCE(SUM(srv.total_ram_mb * z.ram_allocation_ratio_default), 0)::float8 AS ram_cap,
+                COALESCE(SUM(srv.vram_mb_reserved), 0)::float8 AS ram_res,
+                COALESCE(SUM(srv.total_disk_mb * z.disk_allocation_ratio_default), 0)::float8 AS disk_cap,
+                COALESCE(SUM(srv.vdisk_mb_reserved), 0)::float8 AS disk_res
+            FROM slices.zona_disponibilidad z
+            LEFT JOIN slices.cluster c ON c.id = z.cluster_id
+            LEFT JOIN slices.servidor srv ON srv.zona_id = z.id AND srv.estado = 'ACTIVE'
+            GROUP BY z.id, z.nombre, c.nombre
+            ORDER BY z.id
+            """
+        )
+        public_ips = await self.pool.fetchval(
+            "SELECT COUNT(*)::int FROM slices.slice_enlace_puerto WHERE public = TRUE AND ip IS NOT NULL AND estado <> 'DELETED'"
+        )
+        return {
+            "deployments_by_state": [{"estado": r["estado"], "total": r["total"]} for r in dep_rows],
+            "zones": [dict(r) for r in zone_rows],
+            "public_ips_used": int(public_ips or 0),
+        }
+

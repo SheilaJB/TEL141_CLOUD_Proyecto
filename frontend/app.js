@@ -35,8 +35,9 @@ const BADGES = {
     DRAFT: "b-gray", ARCHIVED: "b-gray", ELIMINATED: "b-gray", DELETED: "b-gray", INACTIVE: "b-gray",
     PENDING: "b-yellow", VALIDATING: "b-yellow", APPROVAL_PENDING: "b-yellow",
     UPDATING: "b-blue", DEPLOYING: "b-blue", IN_PROGRESS: "b-blue",
-    STOPPED: "b-orange", COMPENSATED: "b-orange", INCONSISTENT: "b-orange",
+    STOPPED: "b-orange", COMPENSATED: "b-orange", INCONSISTENT: "b-orange", SCHEDULED: "b-gray",
     FAILED: "b-red", REJECTED: "b-red", REJECTED_BY_OPERATOR: "b-red", REJECTED_BY_SYSTEM: "b-red", BLOCKED: "b-red",
+    FIRING: "b-red", TIMED_OUT: "b-red",
 };
 
 function badge(value) {
@@ -432,23 +433,6 @@ async function viewHome(main) {
         });
         return;
     }
-function donutGauge(label, pct, detail) {
-    const p = Math.max(0, Math.min(100, Number(pct) || 0));
-    const r = 38, c = 2 * Math.PI * r;
-    const offset = c * (1 - p / 100);
-    const stroke = p >= 90 ? "var(--red)" : p >= 70 ? "var(--yellow)" : "var(--primary)";
-    return `<div class="stat" style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px">
-        <div class="muted" style="font-weight:600">${esc(label)}</div>
-        <svg width="96" height="96" viewBox="0 0 96 96">
-            <circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--bg)" stroke-width="9"/>
-            <circle cx="48" cy="48" r="${r}" fill="none" stroke="${stroke}" stroke-width="9"
-                stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
-                transform="rotate(-90 48 48)"/>
-            <text x="48" y="53" text-anchor="middle" fill="var(--text)" font-size="18" font-weight="700">${p.toFixed(0)}%</text>
-        </svg>
-        <div class="sub" style="margin-top:0">${esc(detail)}</div>
-    </div>`;
-}
 
     const [servers, metrics, zones, allSlices] = await Promise.all([
         get("/cruds/servers"),
@@ -1834,36 +1818,320 @@ async function viewCatalog(main) {
     $("#reload").onclick = () => go("catalog");
 }
 
+function monColorBar(pct, tone = "") {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    const cls = p >= 90 ? "crit" : p >= 70 ? "warn" : tone;
+    return `<div style="font-size:12px;font-weight:600">${p.toFixed(1)}%</div><div class="bar ${cls}"><span style="width:${p}%"></span></div>`;
+}
+
+function donutGauge(label, pct, detail, colorOverride = null) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    const r = 38, c = 2 * Math.PI * r;
+    const offset = c * (1 - p / 100);
+    const stroke = colorOverride || (p >= 90 ? "var(--red)" : p >= 70 ? "var(--yellow)" : "var(--primary)");
+    return `<div class="stat" style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px">
+        <div class="muted" style="font-weight:600">${esc(label)}</div>
+        <svg width="96" height="96" viewBox="0 0 96 96">
+            <circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--bg)" stroke-width="9"/>
+            <circle cx="48" cy="48" r="${r}" fill="none" stroke="${stroke}" stroke-width="9"
+                stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
+                transform="rotate(-90 48 48)"/>
+            <text x="48" y="53" text-anchor="middle" fill="var(--text)" font-size="18" font-weight="700">${p.toFixed(0)}%</text>
+        </svg>
+        <div class="sub" style="margin-top:0">${esc(detail)}</div>
+    </div>`;
+}
+
+function renderDeployStepper(d) {
+    const st = d.estado;
+    const isEndBad = st === "FAILED" || st === "COMPENSATED" || st === "REJECTED";
+    const s1 = d.approval_estado === "APPROVED" ? "done" : st === "REJECTED" ? "err" : "wait";
+    const s2 = st === "PENDING" ? "" : (d.links_total || d.ports_total || d.nodes_total) ? "done" : isEndBad ? "warn" : "active";
+    const netDone = (d.links_total + d.ports_total) > 0 && d.links_created >= d.links_total && d.ports_attached >= d.ports_total;
+    const s3 = st === "PENDING" ? "" : netDone ? "done" : st === "IN_PROGRESS" ? "active" : isEndBad ? "err" : "";
+    const vmDone = d.nodes_total > 0 && d.nodes_running >= d.nodes_total;
+    const s4 = st === "PENDING" ? "" : vmDone ? "done" : (st === "IN_PROGRESS" && netDone) ? "active" : isEndBad ? "warn" : "";
+    const s5 = st === "COMPLETED" ? "done" : st === "COMPENSATED" ? "warn" : (st === "FAILED" || st === "REJECTED") ? "err" : "";
+    return `<div class="mon-stepper">
+        <div class="mon-step ${s1}"><div class="mon-step-title">1. Solicitud</div><div class="mon-step-sub">${esc(d.approval_estado || "PENDING")}</div></div>
+        <div class="mon-step ${s2}"><div class="mon-step-title">2. Plan y Reservas</div><div class="mon-step-sub">${st === "PENDING" ? "En espera" : "Placement · Red · VNC"}</div></div>
+        <div class="mon-step ${s3}"><div class="mon-step-title">3. Enlaces y Puertos</div><div class="mon-step-sub">${d.links_created}/${d.links_total} enlaces · ${d.ports_attached}/${d.ports_total} puertos</div></div>
+        <div class="mon-step ${s4}"><div class="mon-step-title">4. Máquinas Virtuales</div><div class="mon-step-sub">${d.nodes_running}/${d.nodes_total} RUNNING</div></div>
+        <div class="mon-step ${s5}"><div class="mon-step-title">5. Resultado</div><div class="mon-step-sub">${esc(st)}</div></div>
+    </div>`;
+}
+
 async function viewMonitoring(main) {
     if (S.rol !== "admin") return go("home");
     const host = location.hostname || "localhost";
     const grafanaUrl = `${location.protocol}//${host}:3001`;
     const promUrl = `${location.protocol}//${host}:9090`;
     const temporalUrl = `${location.protocol}//${host}:8080`;
-    main.innerHTML = `
-        <div class="page-head">
-            <div><h2>Monitoreo y observabilidad</h2><p class="muted">Acceso centralizado para Grafana, Prometheus y Temporal UI</p></div>
-            <div class="actions">
-                <a class="btn small" href="${esc(grafanaUrl)}" target="_blank" rel="noopener">Abrir Grafana ↗</a>
-                <a class="btn small" href="${esc(promUrl)}" target="_blank" rel="noopener">Prometheus ↗</a>
-                <a class="btn small" href="${esc(temporalUrl)}" target="_blank" rel="noopener">Temporal UI ↗</a>
-            </div>
-        </div>
-        <div class="grid cols-4" style="margin-bottom:18px">
-            <div class="stat"><div class="muted">Grafana</div><div class="value" style="font-size:18px">Puerto 3001</div><div class="sub"><span class="badge b-purple">Dashboards</span></div></div>
-            <div class="stat"><div class="muted">Prometheus</div><div class="value" style="font-size:18px">Puerto 9090</div><div class="sub"><span class="badge b-blue">Métricas</span></div></div>
-            <div class="stat"><div class="muted">Temporal UI</div><div class="value" style="font-size:18px">Puerto 8080</div><div class="sub"><span class="badge b-green">Workflows</span></div></div>
-        </div>
-        <div class="card">
-            <div class="card-head">
-                <h3>Panel Grafana embebido</h3>
-                <button class="btn small primary" id="load-grafana">Cargar vista Grafana</button>
-            </div>
-            <div id="grafana-wrap"><div class="empty">Haz clic en "Cargar vista Grafana" cuando tengas configurada la carpeta <code>Monitoreo/</code>, o usa los accesos directos superiores.</div></div>
-        </div>`;
-    $("#load-grafana").onclick = () => {
-        $("#grafana-wrap").innerHTML = `<iframe src="${esc(grafanaUrl)}" style="width:100%;height:640px;border:1px solid var(--border);border-radius:8px;background:var(--bg)"></iframe>`;
+
+    const tab = S.cache.monTab || "overview";
+    const depFilter = S.cache.monDepFilter ?? "";
+    const grafanaDash = {
+        "g-temporal": { uid: "cloudg3-temporal", label: "Grafana: Orquestación" },
+        "g-capacidad": { uid: "cloudg3-capacidad", label: "Grafana: Capacidad" },
+        "g-infra": { uid: "cloudg3-infra", label: "Grafana: Infraestructura" },
+        "g-logs": { uid: "cloudg3-logs", label: "Grafana: Logs (Loki)" },
     };
+    const navTabs = [
+        ["overview", "Resumen y Gráficas"],
+        ["deployments", "Despliegues en Tiempo Real"],
+        ["alerts", "Alertas"],
+        ["g-temporal", "Grafana: Orquestación"],
+        ["g-capacidad", "Grafana: Capacidad"],
+        ["g-infra", "Grafana: Infraestructura"],
+        ["g-logs", "Grafana: Logs (Loki)"],
+    ];
+
+    const renderMonitoring = async () => {
+        if (S.view !== "monitoring") return;
+        const activeTab = S.cache.monTab || "overview";
+        const activeFilter = S.cache.monDepFilter ?? "";
+        const [ov, deps] = await Promise.all([
+            get("/cruds/monitoring/overview"),
+            activeTab === "deployments"
+                ? get(`/cruds/monitoring/deployments${activeFilter ? `?estado=${activeFilter}` : ""}`)
+                : Promise.resolve(null),
+        ]);
+        if (S.view !== "monitoring") return;
+
+        let depDetail = null;
+        if (activeTab === "deployments" && S.cache.monSelectedDep) {
+            depDetail = await get(`/cruds/monitoring/deployments/${S.cache.monSelectedDep}`).catch(() => null);
+        }
+
+        const targetsUp = (ov.targets || []).filter(t => t.up).length;
+        const targetsTot = (ov.targets || []).length;
+        const targetsPct = targetsTot > 0 ? (targetsUp / targetsTot) * 100 : 0;
+        const firingAlerts = (ov.alerts || []).filter(a => a.state === "firing");
+        const activeDeps = (ov.deployments_by_state || []).filter(x => x.estado === "PENDING" || x.estado === "IN_PROGRESS").reduce((s, x) => s + x.total, 0);
+        const ipPct = ov.public_ips_total > 0 ? (ov.public_ips_used / ov.public_ips_total) * 100 : 0;
+        const sucColor = ov.success_rate_pct >= 90 ? "var(--green)" : ov.success_rate_pct >= 70 ? "var(--yellow)" : "var(--red)";
+        const tgtColor = targetsPct >= 100 ? "var(--green)" : targetsPct >= 75 ? "var(--yellow)" : "var(--red)";
+
+        let bodyHtml = "";
+        if (activeTab === "overview") {
+            const depMap = Object.fromEntries((ov.deployments_by_state || []).map(x => [x.estado, x.total]));
+            const segDefs = [
+                ["COMPLETED", "Completados", "#3fb950"],
+                ["IN_PROGRESS", "En progreso", "#4c8dff"],
+                ["PENDING", "Pendientes", "#d29922"],
+                ["COMPENSATED", "Compensados", "#f0883e"],
+                ["FAILED", "Fallidos", "#f85149"],
+                ["REJECTED", "Rechazados", "#a371f7"],
+            ];
+            const depTotal = segDefs.reduce((a, [k]) => a + (depMap[k] || 0), 0) || 1;
+            const segHtml = segDefs.map(([k, , col]) => {
+                const n = depMap[k] || 0;
+                return n > 0 ? `<div class="mon-seg" title="${k}: ${n}" style="width:${(n / depTotal) * 100}%;background:${col}"></div>` : "";
+            }).join("");
+            const legHtml = segDefs.map(([k, lbl, col]) =>
+                `<span><span class="mon-dot" style="background:${col}"></span>${lbl}: <strong>${depMap[k] || 0}</strong></span>`
+            ).join("");
+
+            const osEntries = Object.entries(ov.openstack_apis || {});
+            bodyHtml = `
+                <div class="grid cols-4" style="margin-bottom:18px">
+                    ${donutGauge("Éxito de despliegues", ov.success_rate_pct, `${depMap.COMPLETED || 0} completados · ${activeDeps} activos`, sucColor)}
+                    ${donutGauge("Servicios Prometheus", targetsPct, `${targetsUp} / ${targetsTot} targets UP`, tgtColor)}
+                    ${donutGauge("RAM Servidor app", ov.app_host ? ov.app_host.ram_pct : 0, ov.app_host ? `CPU ${ov.app_host.cpu_pct}% · Disco ${ov.app_host.disk_pct}%` : "Esperando node-exporter")}
+                    ${donutGauge("Pool IPs Públicas", ipPct, `${ov.public_ips_used} / ${ov.public_ips_total} (10.60.5.0/24)`)}
+                </div>
+
+                <div class="grid cols-2">
+                    <div class="card">
+                        <div class="card-head"><h3>Distribución de despliegues y Temporal</h3><span class="badge ${ov.temporal_connected ? "b-green" : "b-red"}">${ov.temporal_connected ? "Temporal OK" : "Temporal sin conexión"}</span></div>
+                        <div class="mon-seg-bar">${segHtml || '<div class="mon-seg" style="width:100%;background:var(--border)"></div>'}</div>
+                        <div class="mon-legend">${legHtml}</div>
+                        <h4 style="margin:16px 0 8px;font-size:13px;color:var(--muted)">Colas y Workers activos en Temporal</h4>
+                        <div class="mon-queue-grid">${(ov.queues || []).map(q => `
+                            <div class="mon-queue-item">
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                                    <strong style="font-size:12px">${esc(q.queue)}</strong>
+                                    <span class="badge ${q.workers_online > 0 ? "b-green" : "b-red"}">${q.workers_online} worker${q.workers_online === 1 ? "" : "s"}</span>
+                                </div>
+                                <div class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis">${esc(q.identities.join(", ") || "Sin pollers activos")}</div>
+                            </div>`).join("") || `<div class="muted">Sin datos de colas.</div>`}
+                        </div>
+                        ${osEntries.length ? `<div style="margin-top:14px"><span class="muted" style="font-size:12px">APIs OpenStack HeadNode: </span>${osEntries.map(([k, ok]) => `<span class="badge ${ok ? "b-green" : "b-red"}" style="margin-right:4px">${esc(k)}</span>`).join("")}</div>` : ""}
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head"><h3>Capacidad por Zona: Reservado vs. Uso Físico Real</h3><span class="muted">BD vs. infra-exporter</span></div>
+                        <div class="mon-dual-row">${(ov.zones || []).map(z => `
+                            <div class="mon-zone-box">
+                                <div class="card-head" style="margin-bottom:6px">
+                                    <div><strong>${esc(z.zona)}</strong> <span class="badge ${z.cluster === "openstack" ? "b-purple" : "b-blue"}">${esc(z.cluster)}</span></div>
+                                    <span class="muted">${z.servers_up}/${z.servers_total} nodos online${z.vms_running_real != null ? ` · ${z.vms_running_real} QEMU` : ""}</span>
+                                </div>
+                                <div class="mon-mini-bars">
+                                    <div><div class="muted">RAM Reservada</div>${monColorBar(z.reserved_ram_pct, "purple")}</div>
+                                    <div><div class="muted">RAM Física Real</div>${z.real_ram_pct != null ? monColorBar(z.real_ram_pct, "ok") : `<div class="muted">—</div>`}</div>
+                                    <div><div class="muted">CPU Física Real</div>${z.real_cpu_pct != null ? monColorBar(z.real_cpu_pct, "ok") : `<div class="muted">—</div>`}</div>
+                                    <div><div class="muted">Disco Físico</div>${z.real_disk_pct != null ? monColorBar(z.real_disk_pct, "ok") : `<div class="muted">—</div>`}</div>
+                                </div>
+                            </div>`).join("")}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid cols-2">
+                    <div class="card">
+                        <div class="card-head"><h3>Servidores Físicos (Linux + OpenStack)</h3><span class="muted">Medición directa vía Gateway</span></div>
+                        ${(ov.hosts || []).length ? `<div class="table-wrap"><table><thead><tr>
+                            <th>Host</th><th>IP</th><th>Zona</th><th>Estado</th><th>CPU</th><th>RAM</th><th>Disco</th><th>VMs</th>
+                        </tr></thead><tbody>${ov.hosts.map(h => `<tr>
+                            <td><strong>${esc(h.host_id)}</strong> <span class="muted">(${esc(h.role)})</span></td>
+                            <td>${esc(h.ip)}</td><td>${esc(h.zona)}</td>
+                            <td>${h.up ? `<span class="badge b-green">UP</span>` : `<span class="badge b-red">DOWN</span>`}</td>
+                            <td>${h.up ? `${h.cpu_pct}%` : "—"}</td>
+                            <td>${h.up ? `${h.ram_pct}%` : "—"}</td>
+                            <td>${h.up ? `${h.disk_pct}%` : "—"}</td>
+                            <td>${h.up ? h.vms_running : "—"}</td>
+                        </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Sin métricas de nodos físicos aún (revisa infra-exporter).</div>`}
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head"><h3>Top Contenedores en servidor app</h3><span class="muted">Consumo RAM / CPU</span></div>
+                        ${(ov.containers || []).length ? `<div class="table-wrap"><table><thead><tr>
+                            <th>Contenedor</th><th>RAM</th><th>CPU</th>
+                        </tr></thead><tbody>${ov.containers.map(c => `<tr>
+                            <td><code>${esc(c.name)}</code></td>
+                            <td><strong>${c.ram_mb.toFixed(0)} MB</strong></td>
+                            <td>${c.cpu_pct.toFixed(1)}%</td>
+                        </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Esperando métricas de cAdvisor.</div>`}
+                    </div>
+                </div>`;
+        } else if (activeTab === "deployments") {
+            const depStates = ["", "IN_PROGRESS", "PENDING", "COMPLETED", "COMPENSATED", "FAILED", "REJECTED"];
+            bodyHtml = `
+                <div class="page-head" style="margin-bottom:14px">
+                    <div class="tabs" style="margin-bottom:0">${depStates.map(s => `<button class="tab ${s === activeFilter ? "active" : ""}" data-dep-f="${s}">${s || "Todos"}</button>`).join("")}</div>
+                    <span class="muted">Actualización automática cada 5 s · Seguimiento en vivo desde Temporal + PostgreSQL</span>
+                </div>
+                <div class="card">
+                    ${(deps || []).length ? `<div class="table-wrap"><table><thead><tr>
+                        <th>#</th><th>Slice</th><th>Usuario</th><th>Cluster / Zona</th><th>Tipo</th><th>Estado</th><th>Actividad Temporal</th><th>Avance</th><th>Duración</th><th></th>
+                    </tr></thead><tbody>${deps.map(d => `<tr>
+                        <td><strong>#${d.id}</strong></td>
+                        <td>${esc(d.slice_nombre)}</td>
+                        <td>${esc(d.usuario_codigo)}</td>
+                        <td><span class="badge ${d.cluster === "openstack" ? "b-purple" : "b-blue"}">${esc(d.cluster)}</span> <span class="muted">${esc(d.zona)}</span></td>
+                        <td>${badge(d.tipo)}</td>
+                        <td>${badge(d.estado)}</td>
+                        <td>${d.current_activity ? `<span class="badge b-blue">${esc(d.current_activity)}</span>` : d.temporal_status ? badge(d.temporal_status) : `<span class="muted">${esc(d.workflow_id || "—")}</span>`}</td>
+                        <td class="muted">${d.links_created}/${d.links_total} enl · ${d.ports_attached}/${d.ports_total} pto · ${d.nodes_running}/${d.nodes_total} VMs</td>
+                        <td>${d.duration_seconds != null ? `${d.duration_seconds}s` : "—"}</td>
+                        <td><button class="btn small ${S.cache.monSelectedDep === d.id ? "primary" : ""}" data-inspect-dep="${d.id}">Detalle</button></td>
+                    </tr>`).join("")}</tbody></table></div>` : `<div class="empty">No hay despliegues para este filtro.</div>`}
+                </div>
+                ${depDetail ? `<div class="card" style="border-color:var(--primary)">
+                    <div class="card-head">
+                        <div class="actions" style="align-items:center">
+                            <h3>Despliegue #${depDetail.id} · ${esc(depDetail.slice_nombre)}</h3>
+                            ${badge(depDetail.estado)}
+                            ${depDetail.temporal_status ? `<span class="badge b-purple">Temporal: ${esc(depDetail.temporal_status)}</span>` : ""}
+                        </div>
+                        <div class="actions">
+                            ${depDetail.workflow_id ? `<a class="btn small" href="${esc(`${temporalUrl}/namespaces/default/workflows/${encodeURIComponent(depDetail.workflow_id)}${depDetail.run_id ? `/${encodeURIComponent(depDetail.run_id)}` : ""}/history`)}" target="_blank" rel="noopener">Abrir en Temporal UI ↗</a>` : ""}
+                            <button class="btn small" id="close-dep-detail">Cerrar</button>
+                        </div>
+                    </div>
+                    <p class="muted">Usuario: ${esc(depDetail.usuario_codigo)} · Cluster: ${esc(depDetail.cluster)} (${esc(depDetail.zona)}) · Workflow: <code>${esc(depDetail.workflow_id || "—")}</code></p>
+                    ${renderDeployStepper(depDetail)}
+                    ${depDetail.error_message ? `<div class="card" style="border-color:var(--red);background:rgba(248,81,73,.07);margin-bottom:14px"><strong style="color:var(--red)">Detalle del fallo:</strong> <span>${esc(depDetail.error_message)}</span></div>` : ""}
+                    <h4 style="margin-bottom:8px;font-size:13px;color:var(--muted)">Historial de actividades en Temporal (${depDetail.steps.length})</h4>
+                    ${depDetail.steps.length ? `<div class="table-wrap"><table><thead><tr>
+                        <th>Evento</th><th>Actividad</th><th>Cola Temporal</th><th>Worker</th><th>Estado</th><th>Intento</th><th>Duración</th><th>Error</th>
+                    </tr></thead><tbody>${depDetail.steps.map(s => `<tr>
+                        <td>#${s.event_id}</td>
+                        <td><strong>${esc(s.activity_type)}</strong> <span class="muted">(${esc(s.activity_id)})</span></td>
+                        <td><span class="badge ${s.task_queue === "openstack-queue" ? "b-purple" : s.task_queue === "linux-queue" ? "b-blue" : "b-gray"}">${esc(s.task_queue)}</span></td>
+                        <td class="muted">${esc(s.worker_identity || "—")}</td>
+                        <td>${badge(s.status)}</td>
+                        <td>${s.attempt}</td>
+                        <td>${s.duration_ms != null ? `${s.duration_ms} ms` : "—"}</td>
+                        <td>${s.error ? `<span style="color:var(--red)">${esc(s.error)}</span>` : `<span class="muted">—</span>`}</td>
+                    </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Sin eventos de actividad disponibles desde Temporal todavía.</div>`}
+                </div>` : ""}`;
+        } else if (activeTab === "alerts") {
+            const alerts = ov.alerts || [];
+            bodyHtml = `
+                <div class="card">
+                    <div class="card-head"><h3>Reglas de Alerta (Prometheus)</h3><span class="badge ${firingAlerts.length ? "b-red" : "b-green"}">${firingAlerts.length} activas</span></div>
+                    ${alerts.length ? `<div class="table-wrap"><table><thead><tr>
+                        <th>Alerta</th><th>Severidad</th><th>Estado</th><th>Resumen</th><th>Detalle</th>
+                    </tr></thead><tbody>${alerts.map(a => `<tr>
+                        <td><strong>${esc(a.name)}</strong></td>
+                        <td><span class="badge ${a.severity === "critical" ? "b-red" : "b-yellow"}">${esc(a.severity)}</span></td>
+                        <td>${a.state === "firing" ? badge("FIRING") : a.state === "pending" ? badge("PENDING") : `<span class="badge b-green">OK</span>`}</td>
+                        <td>${esc(a.summary || "—")}</td>
+                        <td class="muted">${esc(a.description || "—")}</td>
+                    </tr>`).join("")}</tbody></table></div>` : `<div class="empty">Prometheus no reportó reglas configuradas todavía.</div>`}
+                </div>`;
+        } else if (grafanaDash[activeTab]) {
+            const d = grafanaDash[activeTab];
+            const src = `${grafanaUrl}/d/${d.uid}?orgId=1&kiosk&theme=dark&refresh=10s`;
+            bodyHtml = `
+                <div class="card">
+                    <div class="card-head">
+                        <h3>${esc(d.label)}</h3>
+                        <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener">Pantalla completa ↗</a>
+                    </div>
+                    <iframe src="${esc(src)}" style="width:100%;height:700px;border:1px solid var(--border);border-radius:8px;background:var(--bg)"></iframe>
+                </div>`;
+        }
+
+        main.innerHTML = `
+            <div class="page-head">
+                <div>
+                    <h2>Centro de Monitoreo y Observabilidad</h2>
+                    <p class="muted">Exclusivo Administrador · Prometheus, Temporal, Loki e Infraestructura</p>
+                </div>
+                <div class="actions">
+                    <span class="badge ${ov.prometheus_connected ? "b-green" : "b-red"}">Prometheus</span>
+                    <span class="badge ${ov.temporal_connected ? "b-green" : "b-red"}">Temporal</span>
+                    <span class="badge ${firingAlerts.length ? "b-red" : "b-green"}">${firingAlerts.length} alertas</span>
+                    <a class="btn small" href="${esc(grafanaUrl)}" target="_blank" rel="noopener">Grafana ↗</a>
+                    <a class="btn small" href="${esc(promUrl)}" target="_blank" rel="noopener">Prometheus ↗</a>
+                    <a class="btn small" href="${esc(temporalUrl)}" target="_blank" rel="noopener">Temporal UI ↗</a>
+                    <button class="btn small primary" id="mon-reload">Actualizar</button>
+                </div>
+            </div>
+            <div class="tabs">${navTabs.map(([id, lbl]) => `<button class="tab ${id === activeTab ? "active" : ""}" data-mon-tab="${id}">${esc(lbl)}</button>`).join("")}</div>
+            ${bodyHtml}`;
+
+        $("#mon-reload").onclick = () => renderMonitoring().catch(err => toast(errorText(err), "err"));
+        $$("[data-mon-tab]", main).forEach(b => b.onclick = () => {
+            S.cache.monTab = b.dataset.monTab;
+            renderMonitoring().catch(err => toast(errorText(err), "err"));
+        });
+        $$("[data-dep-f]", main).forEach(b => b.onclick = () => {
+            S.cache.monDepFilter = b.dataset.depF;
+            S.cache.monSelectedDep = null;
+            renderMonitoring().catch(err => toast(errorText(err), "err"));
+        });
+        $$("[data-inspect-dep]", main).forEach(b => b.onclick = () => {
+            S.cache.monSelectedDep = Number(b.dataset.inspectDep);
+            renderMonitoring().catch(err => toast(errorText(err), "err"));
+        });
+        if ($("#close-dep-detail")) $("#close-dep-detail").onclick = () => {
+            S.cache.monSelectedDep = null;
+            renderMonitoring().catch(err => toast(errorText(err), "err"));
+        };
+    };
+
+    S.cache.monTab = tab;
+    S.cache.monDepFilter = depFilter;
+    await renderMonitoring();
+    startPolling(() => {
+        if (S.view !== "monitoring") return;
+        if (grafanaDash[S.cache.monTab || "overview"]) return;
+        renderMonitoring().catch(() => {});
+    });
 }
 
 $("#login-form").addEventListener("submit", login);

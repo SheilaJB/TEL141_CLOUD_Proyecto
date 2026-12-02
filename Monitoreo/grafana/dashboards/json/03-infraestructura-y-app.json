@@ -1,0 +1,102 @@
+{
+  "uid": "cloudg3-infra",
+  "title": "Cloud G3 - Infraestructura Fisica y Contenedores",
+  "tags": ["cloud-g3", "infra", "hosts", "openstack", "linux"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "editable": true,
+  "panels": [
+    {
+      "id": 1,
+      "type": "gauge",
+      "title": "Host app - CPU %",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "100 - (avg(rate(node_cpu_seconds_total{job=\"app-host\",mode=\"idle\"}[1m])) * 100)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Host app - RAM %",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "100 * (1 - (node_memory_MemAvailable_bytes{job=\"app-host\"} / node_memory_MemTotal_bytes{job=\"app-host\"}))", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 3,
+      "type": "gauge",
+      "title": "Host app - Disco / %",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "100 * (1 - (node_filesystem_avail_bytes{job=\"app-host\",mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"app-host\",mountpoint=\"/\"}))", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Nodos Fisicos Online (Linux + OpenStack)",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(cloudg3_host_up) or vector(0)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
+    },
+    {
+      "id": 5,
+      "type": "bargauge",
+      "title": "Uso Real de RAM en Servidores Fisicos (%)",
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudg3_host_ram_usage_percent", "legendFormat": "{{cluster}} · {{zona}} · {{ip}} ({{role}})", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 75 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        }
+      },
+      "options": { "displayMode": "gradient", "orientation": "horizontal" }
+    },
+    {
+      "id": 6,
+      "type": "bargauge",
+      "title": "Uso Real de CPU en Servidores Fisicos (%)",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudg3_host_cpu_usage_percent", "legendFormat": "{{cluster}} · {{zona}} · {{ip}} ({{role}})", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } },
+      "options": { "displayMode": "gradient", "orientation": "horizontal" }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "RAM por Contenedor en app (MB)",
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "topk(8, container_memory_working_set_bytes{name!=\"\"} / 1048576)", "legendFormat": "{{name}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Trafico de Red Fisico en Nodos (KB/s)",
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rate(cloudg3_host_net_rx_bytes_total[1m]) / 1024", "legendFormat": "RX {{ip}}", "refId": "A" },
+        { "expr": "rate(cloudg3_host_net_tx_bytes_total[1m]) / 1024", "legendFormat": "TX {{ip}}", "refId": "B" }
+      ]
+    }
+  ]
+}

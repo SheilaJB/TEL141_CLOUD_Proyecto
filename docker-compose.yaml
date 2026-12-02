@@ -311,6 +311,9 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-${ORCHESTRATOR_INTERNAL_SERVICE_TOKEN}}
       DB_POOL_MIN_SIZE: ${CRUDS_DB_POOL_MIN_SIZE:-2}
       DB_POOL_MAX_SIZE: ${CRUDS_DB_POOL_MAX_SIZE:-10}
+      PROMETHEUS_URL: http://prometheus:9090
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: ${ORCHESTRATOR_TEMPORAL_NAMESPACE:-default}
     networks: [backend]
 
   # API Gateway (100% Stateless, HTTPS en 8443, valida RS256, RBAC perimetral, inyecta X-Internal-Token)
@@ -365,6 +368,63 @@ services:
     ports:
       - "9090:9090"
     networks: [backend, adapter, public]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_NAME: postgresql://${APP_DB_USER:-cloud_admin}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-cloud_g3}?sslmode=disable
+    command:
+      - "--extend.query-path=/etc/postgres_exporter/queries.yaml"
+    volumes:
+      - ./Monitoreo/postgres/queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+    networks: [backend]
+
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    restart: unless-stopped
+    pid: host
+    command:
+      - "--path.rootfs=/host"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /:/host:ro,rslave
+    networks: [backend]
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks: [backend]
+
+  infra-exporter:
+    build:
+      context: ./Monitoreo/infra-exporter
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${APP_DB_USER:-cloud_admin}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-cloud_g3}
+      ADAPTER_SSH_USER: ubuntu
+      ADAPTER_SSH_KEY: /run/adapter-keys/id_rsa
+      ADAPTER_KNOWN_HOSTS: /run/adapter-keys/known_hosts
+      ADAPTER_GATEWAY_IP: ${ADAPTER_GATEWAY_IP:-10.20.11.250}
+      OS_HEADNODE_SSH_PORT: ${OS_HEADNODE_SSH_PORT:-5821}
+      INFRA_SCRAPE_INTERVAL: 20
+    volumes:
+      - ${ADAPTER_KEYS_DIR:-./Adaptadores/keys}:/run/adapter-keys:ro
+    networks: [backend, adapter]
 
   loki:
     image: grafana/loki:2.9.8

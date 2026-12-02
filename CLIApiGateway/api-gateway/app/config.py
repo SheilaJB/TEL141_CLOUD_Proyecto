@@ -88,6 +88,8 @@ def get_route_policy(path: str, method: str) -> Optional[RoutePolicy]:
         return CONSUMERS_AND_OPERATORS
 
     # CRUDs / Query Service
+    if path == "/cruds/monitoring" or path.startswith("/cruds/monitoring/"):
+        return ADMIN if method == "GET" else RoutePolicy(public=False)
     if path == "/cruds" or path.startswith("/cruds/"):
         if method == "GET":
             return AUTHENTICATED

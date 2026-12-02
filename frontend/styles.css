@@ -305,3 +305,72 @@ pre.out {
     .card-head .actions { width: 100%; }
     .card-head .actions input, .card-head .actions select { flex: 1; min-width: 120px; }
 }
+
+/* Monitoreo exclusivo Admin */
+.mon-seg-bar {
+    display: flex;
+    height: 12px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    margin: 10px 0 12px;
+}
+.mon-seg { height: 100%; transition: width .25s ease; }
+.mon-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+.mon-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+.mon-queue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px; }
+.mon-queue-item {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.mon-stepper {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    margin: 14px 0 18px;
+}
+.mon-step {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+}
+.mon-step.done { border-top-color: var(--green); }
+.mon-step.active { border-top-color: var(--primary); }
+.mon-step.warn { border-top-color: var(--orange); }
+.mon-step.err { border-top-color: var(--red); }
+.mon-step.wait { border-top-color: var(--yellow); }
+.mon-step-title { font-weight: 600; font-size: 12px; margin-bottom: 3px; }
+.mon-step-sub { font-size: 11px; color: var(--muted); }
+.mon-dual-row { display: grid; gap: 10px; }
+.mon-zone-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+}
+.mon-mini-bars {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+    margin-top: 8px;
+}
+.bar.ok > span { background: var(--green); }
+.bar.purple > span { background: var(--purple); }
+@media (max-width: 860px) {
+    .mon-stepper { grid-template-columns: 1fr; }
+}

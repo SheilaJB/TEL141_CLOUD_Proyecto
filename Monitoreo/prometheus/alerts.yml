@@ -9,3 +9,75 @@ groups:
         annotations:
           summary: "Servicio {{ $labels.job }} ({{ $labels.instance }}) fuera de línea"
           description: "Prometheus no logra recolectar métricas de {{ $labels.instance }} desde hace más de 1 minuto."
+
+      - alert: PostgresNoDisponible
+        expr: pg_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Base de datos PostgreSQL inaccesible"
+          description: "postgres-exporter reporta pg_up == 0 por más de 30 segundos."
+
+      - alert: HostFisicoCaido
+        expr: cloudg3_host_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servidor físico {{ $labels.host_id }} ({{ $labels.ip }} - {{ $labels.cluster }}) sin respuesta SSH"
+          description: "infra-exporter no logra conectarse por el gateway al nodo {{ $labels.ip }} en zona {{ $labels.zona }}."
+
+      - alert: ServicioOpenStackCaido
+        expr: cloudg3_openstack_api_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API OpenStack {{ $labels.service }} caída en headnode"
+          description: "El puerto local de {{ $labels.service }} en headnode no responde."
+
+      - alert: ZonaCasiSaturadaRAM
+        expr: (sum by (zona, cluster) (cloudg3_servers_vram_mb_reserved) / sum by (zona, cluster) (cloudg3_servers_total_ram_mb * cloudg3_servers_ram_ratio)) > 0.85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zona {{ $labels.zona }} ({{ $labels.cluster }}) supera 85% de RAM reservada"
+          description: "La capacidad reservada en RAM de la zona {{ $labels.zona }} está por encima del 85%."
+
+      - alert: IPsPublicasAgotandose
+        expr: cloudg3_public_ips_used > 220
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pool de IPs públicas 10.60.5.0/24 sobre 87% de uso"
+          description: "Actualmente hay {{ $value }} IPs públicas asignadas de un máximo aproximado de 253."
+
+      - alert: HostAppRamBaja
+        expr: (node_memory_MemAvailable_bytes{job="app-host"} / node_memory_MemTotal_bytes{job="app-host"}) < 0.10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RAM disponible baja en VM app (< 10%)"
+          description: "El servidor principal app (10.20.11.176) tiene menos del 10% de memoria libre."
+
+      - alert: HostAppDiscoAlto
+        expr: (1 - (node_filesystem_avail_bytes{job="app-host",mountpoint="/"} / node_filesystem_size_bytes{job="app-host",mountpoint="/"})) > 0.85
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disco de VM app supera el 85% de uso"
+          description: "El sistema de archivos raíz de app está por encima del 85% de ocupación."
+
+      - alert: HostFisicoDiscoAlto
+        expr: cloudg3_host_disk_usage_percent > 85
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disco alto en servidor {{ $labels.host_id }} ({{ $labels.ip }})"
+          description: "El disco raíz de {{ $labels.ip }} ({{ $labels.zona }}) supera el 85%."

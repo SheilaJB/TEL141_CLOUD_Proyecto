@@ -20,3 +20,33 @@ scrape_configs:
         labels:
           service: "temporal-server"
           cluster: "cloud-g3"
+
+  - job_name: "postgres-exporter"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels:
+          service: "postgres"
+          cluster: "cloud-g3"
+
+  - job_name: "app-host"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "app-host"
+          role: "control-plane"
+
+  - job_name: "app-containers"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          service: "app-containers"
+          role: "control-plane"
+
+  - job_name: "infra-hosts"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ["infra-exporter:9102"]
+        labels:
+          service: "infra-hosts"
+          cluster: "cloud-g3"

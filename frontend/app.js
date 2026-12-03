@@ -1864,9 +1864,9 @@ function renderDeployStepper(d) {
 async function viewMonitoring(main) {
     if (S.rol !== "admin") return go("home");
     const host = location.hostname || "localhost";
-    const grafanaUrl = `${location.protocol}//${host}:3001`;
-    const promUrl = `${location.protocol}//${host}:9090`;
-    const temporalUrl = `${location.protocol}//${host}:8080`;
+    const grafanaUrl = "/grafana";
+    const promUrl = `http://${host}:9090`;
+    const temporalUrl = `http://${host}:8080`;
 
     const tab = S.cache.monTab || "overview";
     const depFilter = S.cache.monDepFilter ?? "";

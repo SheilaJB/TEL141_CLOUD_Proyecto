@@ -460,6 +460,8 @@ services:
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
       - GF_SECURITY_COOKIE_SECURE=false
       - GF_SECURITY_COOKIE_SAMESITE=none
+      - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana/
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
     volumes:
       - ./Monitoreo/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./Monitoreo/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro

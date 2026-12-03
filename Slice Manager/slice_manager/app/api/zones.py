@@ -273,6 +273,24 @@ async def update_zone(
                     current["cluster_id"],
                     target_zone_id=zone_id,
                 )
+                await conn.execute(
+                    """
+                    UPDATE slices.servidor
+                       SET zona_id = NULL
+                     WHERE zona_id = $1
+                       AND NOT (id = ANY($2::int[]))
+                       AND vcpu_reserved = 0
+                       AND vram_mb_reserved = 0
+                       AND vdisk_mb_reserved = 0
+                       AND NOT EXISTS (
+                           SELECT 1 FROM slices.slice_nodo sn
+                           WHERE sn.server_id = slices.servidor.id
+                             AND sn.estado_nodo <> 'DELETED'
+                       )
+                    """,
+                    zone_id,
+                    servers,
+                )
                 if servers:
                     await conn.execute(
                         "UPDATE slices.servidor SET zona_id = $1 WHERE id = ANY($2::int[])",

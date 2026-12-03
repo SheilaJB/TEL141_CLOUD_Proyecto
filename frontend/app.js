@@ -1864,7 +1864,7 @@ function renderDeployStepper(d) {
 async function viewMonitoring(main) {
     if (S.rol !== "admin") return go("home");
     const host = location.hostname || "localhost";
-    const grafanaUrl = "/grafana";
+    const grafanaUrl = `http://${host}:3001`;
     const promUrl = `http://${host}:9090`;
     const temporalUrl = `http://${host}:8080`;
 
@@ -2122,7 +2122,7 @@ async function viewMonitoring(main) {
                     <span class="badge ${ov.prometheus_connected ? "b-green" : "b-red"}">Prometheus</span>
                     <span class="badge ${ov.temporal_connected ? "b-green" : "b-red"}">Temporal</span>
                     <span class="badge ${firingAlerts.length ? "b-red" : "b-green"}">${firingAlerts.length} alertas</span>
-                    <a class="btn small" href="/grafana/" target="_blank" rel="noopener">Grafana ↗</a>
+                    <a class="btn small" href="${esc(grafanaUrl)}" target="_blank" rel="noopener">Grafana ↗</a>
                     <a class="btn small" href="${esc(promUrl)}" target="_blank" rel="noopener">Prometheus ↗</a>
                     <a class="btn small" href="${esc(`${temporalUrl}/namespaces/default/workflows`)}" target="_blank" rel="noopener">Temporal UI ↗</a>
                     <button class="btn small primary" id="mon-reload">Actualizar</button>

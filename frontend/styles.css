@@ -246,8 +246,15 @@ pre.out {
 .tab.active { border-color: var(--primary); color: var(--primary); background: rgba(76, 141, 255, .1); }
 
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: grid; place-items: center; padding: 16px; z-index: 50; }
-.modal-card { width: 100%; max-width: 460px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal-card { width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+.modal-card.wide { max-width: 760px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+    .grid.form-2, .grid.form-3 { grid-template-columns: 1fr; }
+    .modal { padding: 10px; }
+    .modal-card { padding: 16px; border-radius: 12px; }
+}
 
 .toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 60; }
 .toast {

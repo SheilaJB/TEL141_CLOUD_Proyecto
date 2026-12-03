@@ -126,7 +126,8 @@ async function cached(key, path) {
     return S.cache[key];
 }
 
-function modal({ title, body, okText = "Aceptar", okClass = "primary", onOk }) {
+function modal({ title, body, okText = "Aceptar", okClass = "primary", wide = false, onOk }) {
+    $(".modal-card").classList.toggle("wide", Boolean(wide));
     $("#modal-title").textContent = title;
     $("#modal-body").innerHTML = body;
     const ok = $("#modal-ok");
@@ -1011,21 +1012,26 @@ async function viewSlice(main, sliceId) {
             if (!node) return;
             const gw = node.gateway_ip || "10.20.11.250";
             const imgLow = (node.imagen_nombre || "").toLowerCase();
-            const creds = imgLow.includes("cirros")
-                ? `Usuario: <code>cirros</code> · Contraseña: <code>gocubsgo</code>`
-                : `Usuario: <code>ubuntu</code> (autenticación vía <code>cloud-init</code> / clave configurada)`;
+            const credsRow = !node.cloud_init && imgLow.includes("cirros")
+                ? `<dt>Credenciales</dt><dd>Usuario: <code>cirros</code> · Contraseña: <code>gocubsgo</code></dd>`
+                : "";
             const nodeIps = (ipsByNode[node.name] || []).map(esc).join(", ") || "—";
             let body = `<dl class="kv" style="margin-bottom:12px">
                 <dt>VM / Slice</dt><dd><strong>${esc(node.name)}</strong> · ${esc(summary.nombre)}</dd>
                 <dt>Cluster / Zona</dt><dd>${esc(node.cluster_nombre || "—")} · ${esc(summary.zona_nombre || "—")}</dd>
                 <dt>IP(s)</dt><dd>${nodeIps}</dd>
-                <dt>Credenciales</dt><dd>${creds}</dd>
+                ${credsRow}
             </dl>`;
             if (node.cluster_nombre === "openstack") {
+                const sshCmd = `ssh -NL 56080:127.0.0.1:6080 ubuntu@${gw} -p 5821`;
+                const novncBase = `http://localhost:56080/vnc_auto.html`;
                 body += `<div class="card" style="margin-bottom:0">
-                    <p style="margin-bottom:8px"><strong>Acceso en OpenStack (Horizon / noVNC):</strong></p>
-                    <p class="muted" style="margin-bottom:8px">Proyecto del slice: <code>slice-${summary.id}</code></p>
-                    <a class="btn small primary" href="${esc(`http://${gw}`)}" target="_blank" rel="noopener">Abrir Horizon ↗</a>
+                    <p style="margin-bottom:6px"><strong>1. Abre el túnel SSH hacia noVNC (puerto 6080):</strong></p>
+                    <pre id="console-cmd" style="margin-bottom:8px;white-space:pre-wrap;word-break:break-all">${esc(sshCmd)}</pre>
+                    <div class="actions" style="margin-bottom:10px"><button class="btn small" type="button" id="copy-console-cmd">Copiar comando</button></div>
+                    <p style="margin-bottom:4px"><strong>2. Ruta base de consola noVNC:</strong></p>
+                    <pre style="margin-bottom:6px;white-space:pre-wrap;word-break:break-all">${esc(`${novncBase}?path=%3Ftoken%3D<TOKEN>`)}</pre>
+                    <p class="muted" style="font-size:12px">Obtén el token de la instancia en el nodo controlador o conéctate por SSH si la VM tiene IP pública asignada.</p>
                 </div>`;
             } else {
                 const disp = Number(node.puerto_vnc);
@@ -1942,6 +1948,7 @@ async function viewCatalog(main) {
         const initCluster = z ? Number(z.cluster_id || 1) : 1;
         modal({
             title: isEdit ? `Editar zona ${z.nombre}` : "Nueva zona de disponibilidad",
+            wide: true,
             body: `
                 <div class="grid form-3">
                     <label>Nombre<input id="z-nombre" value="${esc(z ? z.nombre : "")}" placeholder="ej. linx-3" maxlength="60"></label>

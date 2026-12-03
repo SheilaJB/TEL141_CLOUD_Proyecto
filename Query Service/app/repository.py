@@ -304,7 +304,7 @@ class QueryRepository:
                 """
                 SELECT sn.id::text, sn.name, sn.flavor_id, f.name AS flavor_name,
                        f.vcpu, f.vram_mb, f.vdisk_mb,
-                       sn.imagen_id, img.nombre AS imagen_nombre,
+                       sn.imagen_id, img.nombre AS imagen_nombre, img.cloud_init,
                        sn.estado_nodo, sn.pid, sn.vnc_display AS puerto_vnc,
                        rn.servidor_id, srv.ip_serv::text AS servidor_ip,
                        srv.ssh_port, cl.nombre AS cluster_nombre

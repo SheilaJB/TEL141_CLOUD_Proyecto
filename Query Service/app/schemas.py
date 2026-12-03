@@ -81,6 +81,7 @@ class SliceNodeDetail(BaseModel):
     vdisk_mb: Optional[int] = None
     imagen_id: int
     imagen_nombre: Optional[str] = None
+    cloud_init: bool = False
     estado_nodo: str
     pid: Optional[int] = None
     puerto_vnc: Optional[int] = None

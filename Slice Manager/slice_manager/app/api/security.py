@@ -78,14 +78,16 @@ def _validate_rule_fields(
     return pmin, pmax, cidr
 
 
-async def ensure_security_table(pool: asyncpg.Pool) -> None:
+async def ensure_security_table(pool: asyncpg.Pool) -> bool:
     async with pool.acquire() as conn:
-        async with conn.transaction():
-            existed = await conn.fetchval(
-                "SELECT to_regclass('slices.security_rule') IS NOT NULL"
-            )
-            await conn.execute(_SECURITY_TABLE_DDL)
-            if not existed:
+        exists = await conn.fetchval(
+            "SELECT to_regclass('slices.security_rule') IS NOT NULL"
+        )
+        if exists:
+            return True
+        try:
+            async with conn.transaction():
+                await conn.execute(_SECURITY_TABLE_DDL)
                 for row in _DEFAULT_RULES:
                     await conn.execute(
                         """
@@ -95,10 +97,27 @@ async def ensure_security_table(pool: asyncpg.Pool) -> None:
                         """,
                         *row,
                     )
+            return True
+        except asyncpg.InsufficientPrivilegeError:
+            return False
 
 
 async def list_active_security_rules(pool: asyncpg.Pool) -> list[dict[str, Any]]:
-    await ensure_security_table(pool)
+    if not await ensure_security_table(pool):
+        return [
+            {
+                "id": idx,
+                "nombre": r[0],
+                "direction": r[1],
+                "protocol": r[2],
+                "port_min": r[3],
+                "port_max": r[4],
+                "remote_cidr": r[5],
+                "enabled": r[6],
+            }
+            for idx, r in enumerate(_DEFAULT_RULES, start=1)
+            if r[6]
+        ]
     rows = await pool.fetch(
         """
         SELECT id, nombre, direction, protocol, port_min, port_max,

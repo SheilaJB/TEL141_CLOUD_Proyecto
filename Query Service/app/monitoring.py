@@ -441,14 +441,16 @@ async def fetch_prometheus_snapshot() -> Dict[str, Any]:
     cont_cpu = {item.get("metric", {}).get("name", ""): _val(item) for item in q_cont_cpu}
     containers: List[ContainerMetric] = []
     for item in q_cont_ram:
-        name = item.get("metric", {}).get("name", "")
-        if not name:
+        raw_name = item.get("metric", {}).get("name", "")
+        if not raw_name:
             continue
+        short_name = re.sub(r"^cloudsliceorchestrator-", "", raw_name)
+        short_name = re.sub(r"-\d+$", "", short_name)
         containers.append(
             ContainerMetric(
-                name=name,
+                name=short_name,
                 ram_mb=_val(item),
-                cpu_pct=cont_cpu.get(name, 0.0),
+                cpu_pct=cont_cpu.get(raw_name, 0.0),
             )
         )
 

@@ -15,7 +15,7 @@
       "title": "PostgreSQL Exporter",
       "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "pg_up", "refId": "A" }],
+      "targets": [{ "expr": "pg_up", "instant": true, "refId": "A" }],
       "options": { "colorMode": "background", "graphMode": "none" },
       "fieldConfig": {
         "defaults": {
@@ -31,7 +31,7 @@
       "title": "Slices RUNNING",
       "gridPos": { "x": 4, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_slices_total{estado=\"RUNNING\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_slices_total{estado=\"RUNNING\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
     },
     {
@@ -40,7 +40,7 @@
       "title": "VMs RUNNING",
       "gridPos": { "x": 9, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_nodes_total{estado_nodo=\"RUNNING\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_nodes_total{estado_nodo=\"RUNNING\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
     },
     {
@@ -49,7 +49,7 @@
       "title": "Aprobaciones Pendientes",
       "gridPos": { "x": 14, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_approvals_total{estado=~\"PENDING|VALIDATING\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_approvals_total{estado=~\"PENDING|VALIDATING\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "yellow" } } }
     },
     {
@@ -58,7 +58,7 @@
       "title": "IPs Publicas Usadas (10.60.5.0/24)",
       "gridPos": { "x": 19, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_public_ips_used) or vector(0)", "legendFormat": "IPs en uso", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_public_ips_used) or vector(0)", "legendFormat": "IPs en uso", "instant": true, "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "min": 0,
@@ -83,6 +83,7 @@
       "targets": [{
         "expr": "100 * sum by (zona, cluster) (cloudg3_servers_vram_mb_reserved) / clamp_min(sum by (zona, cluster) (cloudg3_servers_total_ram_mb * cloudg3_servers_ram_ratio), 1)",
         "legendFormat": "{{zona}} ({{cluster}})",
+        "instant": true,
         "refId": "A"
       }],
       "fieldConfig": {
@@ -111,6 +112,7 @@
       "targets": [{
         "expr": "100 * sum by (zona, cluster) (cloudg3_servers_vcpu_reserved) / clamp_min(sum by (zona, cluster) (cloudg3_servers_total_cpu_cores * cloudg3_servers_cpu_ratio), 1)",
         "legendFormat": "{{zona}} ({{cluster}})",
+        "instant": true,
         "refId": "A"
       }],
       "fieldConfig": {

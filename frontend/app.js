@@ -2122,8 +2122,8 @@ async function viewMonitoring(main) {
                     <span class="badge ${ov.prometheus_connected ? "b-green" : "b-red"}">Prometheus</span>
                     <span class="badge ${ov.temporal_connected ? "b-green" : "b-red"}">Temporal</span>
                     <span class="badge ${firingAlerts.length ? "b-red" : "b-green"}">${firingAlerts.length} alertas</span>
-                    <a class="btn small" href="${esc(grafanaUrl)}" target="_blank" rel="noopener">Grafana ↗</a>
-                    <a class="btn small" href="${esc(promUrl)}" target="_blank" rel="noopener">Prometheus ↗</a>
+                    <a class="btn small" href="${esc(`${grafanaUrl}/dashboards`)}" target="_blank" rel="noopener">Grafana ↗</a>
+                    <a class="btn small" href="${esc(`${promUrl}/targets`)}" target="_blank" rel="noopener">Prometheus ↗</a>
                     <a class="btn small" href="${esc(`${temporalUrl}/namespaces/default/workflows`)}" target="_blank" rel="noopener">Temporal UI ↗</a>
                     <button class="btn small primary" id="mon-reload">Actualizar</button>
                 </div>

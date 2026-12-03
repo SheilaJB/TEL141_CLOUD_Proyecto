@@ -15,7 +15,7 @@
       "title": "Host app - CPU %",
       "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "100 - (avg(rate(node_cpu_seconds_total{job=\"app-host\",mode=\"idle\"}[1m])) * 100)", "refId": "A" }],
+      "targets": [{ "expr": "100 - (avg(rate(node_cpu_seconds_total{job=\"app-host\",mode=\"idle\"}[1m])) * 100)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
     },
     {
@@ -24,7 +24,7 @@
       "title": "Host app - RAM %",
       "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "100 * (1 - (node_memory_MemAvailable_bytes{job=\"app-host\"} / node_memory_MemTotal_bytes{job=\"app-host\"}))", "refId": "A" }],
+      "targets": [{ "expr": "100 * (1 - (node_memory_MemAvailable_bytes{job=\"app-host\"} / node_memory_MemTotal_bytes{job=\"app-host\"}))", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
     },
     {
@@ -33,7 +33,7 @@
       "title": "Host app - Disco / %",
       "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "100 * (1 - (node_filesystem_avail_bytes{job=\"app-host\",mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"app-host\",mountpoint=\"/\"}))", "refId": "A" }],
+      "targets": [{ "expr": "100 * (1 - (node_filesystem_avail_bytes{job=\"app-host\",mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"app-host\",mountpoint=\"/\"}))", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
     },
     {
@@ -42,7 +42,7 @@
       "title": "Nodos Fisicos Online (Linux + OpenStack)",
       "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_host_up) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_host_up) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
     },
     {
@@ -51,7 +51,7 @@
       "title": "Uso Real de RAM en Servidores Fisicos (%)",
       "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "cloudg3_host_ram_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "refId": "A" }],
+      "targets": [{ "expr": "cloudg3_host_ram_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "instant": true, "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
@@ -75,7 +75,7 @@
       "title": "Uso Real de CPU en Servidores Fisicos (%)",
       "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "cloudg3_host_cpu_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "refId": "A" }],
+      "targets": [{ "expr": "cloudg3_host_cpu_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } },
       "options": { "displayMode": "gradient", "orientation": "horizontal" }
     },

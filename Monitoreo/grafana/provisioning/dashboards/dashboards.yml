@@ -3,7 +3,7 @@ apiVersion: 1
 providers:
   - name: CloudG3
     orgId: 1
-    folder: Cloud G3
+    folder: Monitoreo
     type: file
     disableDeletion: false
     updateIntervalSeconds: 15

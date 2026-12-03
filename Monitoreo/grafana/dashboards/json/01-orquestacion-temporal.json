@@ -15,7 +15,7 @@
       "title": "Temporal Server",
       "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "up{job=\"temporal-server\"}", "refId": "A" }],
+      "targets": [{ "expr": "up{job=\"temporal-server\"}", "instant": true, "refId": "A" }],
       "options": { "colorMode": "background", "graphMode": "none" },
       "fieldConfig": {
         "defaults": {
@@ -31,7 +31,7 @@
       "title": "Despliegues Completados",
       "gridPos": { "x": 4, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=\"COMPLETED\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=\"COMPLETED\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
     },
     {
@@ -40,7 +40,7 @@
       "title": "En Curso / Pendientes",
       "gridPos": { "x": 9, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=~\"PENDING|IN_PROGRESS\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=~\"PENDING|IN_PROGRESS\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
     },
     {
@@ -49,7 +49,7 @@
       "title": "Compensados / Fallidos",
       "gridPos": { "x": 14, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=~\"COMPENSATED|FAILED|REJECTED\"}) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_deployments_total{estado=~\"COMPENSATED|FAILED|REJECTED\"}) or vector(0)", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "orange" } } }
     },
     {
@@ -58,7 +58,7 @@
       "title": "Tasa de Exito (%)",
       "gridPos": { "x": 19, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "100 * (sum(cloudg3_deployments_total{estado=\"COMPLETED\"}) or vector(0)) / clamp_min(sum(cloudg3_deployments_total{estado!=\"PENDING\",estado!=\"IN_PROGRESS\"}) or vector(0), 1)", "refId": "A" }],
+      "targets": [{ "expr": "100 * (sum(cloudg3_deployments_total{estado=\"COMPLETED\"}) or vector(0)) / clamp_min(sum(cloudg3_deployments_total{estado!=\"PENDING\",estado!=\"IN_PROGRESS\"}) or vector(0), 1)", "instant": true, "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
@@ -81,7 +81,7 @@
       "title": "Despliegues por Estado y Cluster",
       "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "sum by (estado, cluster) (cloudg3_deployments_total)", "legendFormat": "{{cluster}} · {{estado}}", "refId": "A" }],
+      "targets": [{ "expr": "sum by (estado, cluster) (cloudg3_deployments_total)", "legendFormat": "{{cluster}} · {{estado}}", "instant": true, "refId": "A" }],
       "options": { "displayMode": "gradient", "orientation": "horizontal" }
     },
     {
@@ -90,7 +90,7 @@
       "title": "Duracion Promedio por Tipo y Cluster (s)",
       "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "avg by (tipo, cluster) (cloudg3_deployments_avg_duration_seconds > 0)", "legendFormat": "{{cluster}} · {{tipo}}", "refId": "A" }],
+      "targets": [{ "expr": "avg by (tipo, cluster) (cloudg3_deployments_avg_duration_seconds > 0)", "legendFormat": "{{cluster}} · {{tipo}}", "instant": true, "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "s" } },
       "options": { "displayMode": "basic", "orientation": "horizontal" }
     },
@@ -102,7 +102,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "expr": "sum(rate(service_requests[1m]))", "legendFormat": "Requests/s", "refId": "A" },
-        { "expr": "sum(rate(service_errors[1m])) or vector(0)", "legendFormat": "Errores/s", "refId": "B" }
+        { "expr": "sum(rate(service_errors[1m])) or (sum(rate(service_requests[1m])) * 0)", "legendFormat": "Errores/s", "refId": "B" }
       ]
     },
     {

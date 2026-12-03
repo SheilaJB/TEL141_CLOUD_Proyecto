@@ -1,6 +1,6 @@
 {
   "uid": "cloudg3-logs",
-  "title": "Cloud G3 - Logs Centralizados (Loki)",
+  "title": "Logs Centralizados",
   "tags": ["cloud-g3", "loki", "logs"],
   "timezone": "browser",
   "schemaVersion": 39,

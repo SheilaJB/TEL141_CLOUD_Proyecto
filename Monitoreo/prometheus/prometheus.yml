@@ -26,7 +26,6 @@ scrape_configs:
       - targets: ["postgres-exporter:9187"]
         labels:
           service: "postgres"
-          cluster: "cloud-g3"
 
   - job_name: "app-host"
     static_configs:
@@ -49,4 +48,3 @@ scrape_configs:
       - targets: ["infra-exporter:9102"]
         labels:
           service: "infra-hosts"
-          cluster: "cloud-g3"

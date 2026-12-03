@@ -1,6 +1,6 @@
 {
   "uid": "cloudg3-temporal",
-  "title": "Cloud G3 - Orquestacion y Despliegues",
+  "title": "Orquestacion y Despliegues",
   "tags": ["cloud-g3", "temporal", "deployments"],
   "timezone": "browser",
   "schemaVersion": 39,

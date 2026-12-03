@@ -1,6 +1,6 @@
 {
   "uid": "cloudg3-capacidad",
-  "title": "Cloud G3 - Capacidad y Negocio",
+  "title": "Capacidad y Reservas",
   "tags": ["cloud-g3", "capacidad", "slices"],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -58,7 +58,7 @@
       "title": "IPs Publicas Usadas (10.60.5.0/24)",
       "gridPos": { "x": 19, "y": 0, "w": 5, "h": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "cloudg3_public_ips_used or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(cloudg3_public_ips_used) or vector(0)", "legendFormat": "IPs en uso", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "min": 0,

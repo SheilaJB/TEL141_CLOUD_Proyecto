@@ -1,6 +1,6 @@
 {
   "uid": "cloudg3-infra",
-  "title": "Cloud G3 - Infraestructura Fisica y Contenedores",
+  "title": "Infraestructura y Contenedores",
   "tags": ["cloud-g3", "infra", "hosts", "openstack", "linux"],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -51,7 +51,7 @@
       "title": "Uso Real de RAM en Servidores Fisicos (%)",
       "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "cloudg3_host_ram_usage_percent", "legendFormat": "{{cluster}} · {{zona}} · {{ip}} ({{role}})", "refId": "A" }],
+      "targets": [{ "expr": "cloudg3_host_ram_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
@@ -75,7 +75,7 @@
       "title": "Uso Real de CPU en Servidores Fisicos (%)",
       "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "cloudg3_host_cpu_usage_percent", "legendFormat": "{{cluster}} · {{zona}} · {{ip}} ({{role}})", "refId": "A" }],
+      "targets": [{ "expr": "cloudg3_host_cpu_usage_percent", "legendFormat": "{{zona}} · {{ip}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } },
       "options": { "displayMode": "gradient", "orientation": "horizontal" }
     },

@@ -6,8 +6,8 @@ cloudg3_deployments:
       COALESCE(c.nombre, 'unknown')::text AS cluster,
       COUNT(*)::float8 AS total,
       COALESCE(
-        AVG(EXTRACT(EPOCH FROM (d.finished_at - d.created_at)))
-        FILTER (WHERE d.finished_at IS NOT NULL),
+        AVG(EXTRACT(EPOCH FROM (d.finished_at - d.reserved_at)))
+        FILTER (WHERE d.finished_at IS NOT NULL AND d.reserved_at IS NOT NULL),
         0
       )::float8 AS avg_duration_seconds
     FROM slices.deployment d

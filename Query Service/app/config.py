@@ -19,6 +19,7 @@ class Settings(BaseModel):
     prometheus_url: str = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
     temporal_address: str = os.getenv("TEMPORAL_ADDRESS", "temporal:7233")
     temporal_namespace: str = os.getenv("TEMPORAL_NAMESPACE", "default")
+    adapter_gateway_ip: str = os.getenv("ADAPTER_GATEWAY_IP", "10.20.11.250")
 
 
 settings = Settings()

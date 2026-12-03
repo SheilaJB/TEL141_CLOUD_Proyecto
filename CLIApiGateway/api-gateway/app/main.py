@@ -72,7 +72,7 @@ def _resolve_target_url(path: str, query: str = "") -> str:
     elif clean_path == "/slices" or clean_path.startswith("/slices/"):
         base = UPSTREAMS["slices"].rstrip("/")
         suffix = clean_path.removeprefix("/slices")
-        if suffix.startswith("/deployments") or suffix.startswith("/aprobaciones"):
+        if suffix.startswith("/deployments") or suffix.startswith("/aprobaciones") or suffix.startswith("/zones"):
             target = f"{base}/api/v1{suffix}"
         else:
             target = f"{base}/api/v1/slices{suffix}"

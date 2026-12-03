@@ -1,6 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional
 import asyncpg
+from app.config import settings
 from app.schemas import (
     ClusterMetrics,
     DeploymentMonitorItem,
@@ -55,12 +56,19 @@ class QueryRepository:
     ) -> List[ZoneResponse]:
         if is_admin or not service_level:
             query = """
-                SELECT id, nombre, cluster_id, estado,
-                       cpu_allocation_ratio_default, cpu_allocation_ratio_limit,
-                       ram_allocation_ratio_default, ram_allocation_ratio_limit,
-                       disk_allocation_ratio_default, disk_allocation_ratio_limit
-                FROM slices.zona_disponibilidad
-                ORDER BY id ASC
+                SELECT z.id, z.nombre, z.cluster_id, z.estado,
+                       z.cpu_allocation_ratio_default, z.cpu_allocation_ratio_limit,
+                       z.ram_allocation_ratio_default, z.ram_allocation_ratio_limit,
+                       z.disk_allocation_ratio_default, z.disk_allocation_ratio_limit,
+                       COALESCE(
+                           ARRAY_AGG(DISTINCT n.nombre) FILTER (WHERE n.nombre IS NOT NULL),
+                           '{}'::text[]
+                       ) AS niveles
+                FROM slices.zona_disponibilidad z
+                LEFT JOIN auth.nivel_accede_zona naz ON z.id = naz.zona_id
+                LEFT JOIN auth.nivel n ON naz.nivel_id = n.id
+                GROUP BY z.id
+                ORDER BY z.id ASC
             """
             rows = await self.pool.fetch(query)
         else:
@@ -68,7 +76,8 @@ class QueryRepository:
                 SELECT z.id, z.nombre, z.cluster_id, z.estado,
                        z.cpu_allocation_ratio_default, z.cpu_allocation_ratio_limit,
                        z.ram_allocation_ratio_default, z.ram_allocation_ratio_limit,
-                       z.disk_allocation_ratio_default, z.disk_allocation_ratio_limit
+                       z.disk_allocation_ratio_default, z.disk_allocation_ratio_limit,
+                       ARRAY[n.nombre] AS niveles
                 FROM slices.zona_disponibilidad z
                 JOIN auth.nivel_accede_zona naz ON z.id = naz.zona_id
                 JOIN auth.nivel n ON naz.nivel_id = n.id
@@ -89,6 +98,7 @@ class QueryRepository:
                 ram_allocation_ratio_limit=float(r["ram_allocation_ratio_limit"]),
                 disk_allocation_ratio_default=float(r["disk_allocation_ratio_default"]),
                 disk_allocation_ratio_limit=float(r["disk_allocation_ratio_limit"]),
+                niveles=sorted(list(r["niveles"] or [])),
             )
             for r in rows
         ]
@@ -296,8 +306,12 @@ class QueryRepository:
                        f.vcpu, f.vram_mb, f.vdisk_mb,
                        sn.imagen_id, img.nombre AS imagen_nombre,
                        sn.estado_nodo, sn.pid, sn.vnc_display AS puerto_vnc,
-                       rn.servidor_id, srv.ip_serv::text AS servidor_ip
+                       rn.servidor_id, srv.ip_serv::text AS servidor_ip,
+                       srv.ssh_port, cl.nombre AS cluster_nombre
                 FROM slices.slice_nodo sn
+                JOIN slices.slice sl ON sl.id = sn.slice_id
+                LEFT JOIN slices.zona_disponibilidad zd ON zd.id = sl.zona_id
+                LEFT JOIN slices.cluster cl ON cl.id = zd.cluster_id
                 JOIN slices.flavor f ON sn.flavor_id = f.id
                 JOIN slices.image img ON sn.imagen_id = img.id
                 LEFT JOIN slices.reserva_nodo rn
@@ -309,7 +323,10 @@ class QueryRepository:
                 version_id,
             )
             for nr in node_rows:
-                nodes.append(SliceNodeDetail(**dict(nr)))
+                row_dict = dict(nr)
+                if row_dict.get("puerto_vnc") is not None or row_dict.get("ssh_port") is not None:
+                    row_dict["gateway_ip"] = settings.adapter_gateway_ip
+                nodes.append(SliceNodeDetail(**row_dict))
 
         links: List[SliceLinkDetail] = []
         if version_id:

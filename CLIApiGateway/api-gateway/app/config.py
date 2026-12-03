@@ -79,6 +79,10 @@ def get_route_policy(path: str, method: str) -> Optional[RoutePolicy]:
     if path == "/auth/users" and method == "GET":
         return OPERATORS_AND_ADMINS
 
+    # Zonas de disponibilidad (Admin) en Slice Manager
+    if path == "/slices/zones" or path.startswith("/slices/zones/"):
+        return ADMIN if method in {"POST", "PATCH"} else RoutePolicy(public=False)
+
     # Slices - Aprobación de despliegues (AUTHENTICATION.rst / SLICE_API.rst)
     if method == "POST" and "/deployments/" in path and path.endswith("/approve"):
         return OPERATORS_AND_ADMINS

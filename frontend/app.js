@@ -990,15 +990,15 @@ async function viewSlice(main, sliceId) {
             </div>
             <div class="card"><h3>Topología</h3>${topologySvg(topo)}</div>
             <div class="card"><h3>Máquinas virtuales</h3>${nodes.length ? `<div class="table-wrap"><table><thead><tr>
-                <th>Nombre</th><th>Estado</th><th>Flavor</th><th>Recursos</th><th>Imagen</th><th>IP(s)</th>${isAdmin ? "<th>Servidor</th>" : ""}<th>VNC</th>
+                <th>Nombre</th><th>Estado</th><th>Flavor</th><th>Recursos</th><th>Imagen</th><th>IP(s)</th>${isAdmin ? "<th>Servidor</th>" : ""}<th>VNC / Consola</th>
             </tr></thead><tbody>${nodes.map(n => `<tr>
                 <td><strong>${esc(n.name)}</strong></td><td>${badge(n.estado_nodo)}</td><td>${esc(n.flavor_name || "—")}</td>
                 <td>${n.vcpu ?? "?"} vCPU · ${fmtMb(n.vram_mb)} · ${fmtMb(n.vdisk_mb)}</td>
                 <td>${esc(n.imagen_nombre || "—")}</td>
                 <td>${(ipsByNode[n.name] || []).map(esc).join("<br>") || "—"}</td>
                 ${isAdmin ? `<td>${esc(ip(n.servidor_ip) || n.servidor_id || "—")}</td>` : ""}
-                <td>${esc(n.puerto_vnc ?? "—")}</td>
-            </tr>`).join("")}</tbody></table></div>${nodes.some(n => n.estado_nodo === "RUNNING" && n.puerto_vnc != null) ? `<p class="muted" style="margin-top:8px">Acceso VNC: conéctate con tu cliente VNC al puerto indicado para cada VM en ejecución.</p>` : ""}` : specVmsTable(topo.spec)}</div>
+                <td>${n.estado_nodo === "RUNNING" ? `<div class="actions" style="align-items:center;gap:6px"><span>${n.puerto_vnc != null ? `:${esc(n.puerto_vnc)}` : "—"}</span><button class="btn small" data-console-node="${esc(n.id)}">Consola</button></div>` : esc(n.puerto_vnc ?? "—")}</td>
+            </tr>`).join("")}</tbody></table></div>${nodes.some(n => n.estado_nodo === "RUNNING") ? `<p class="muted" style="margin-top:8px">Haz clic en <strong>Consola</strong> en cualquier VM en ejecución para obtener su túnel VNC, acceso y credenciales.</p>` : ""}` : specVmsTable(topo.spec)}</div>
             <div class="card"><h3>Enlaces</h3>${links.length ? `<div class="table-wrap"><table><thead><tr>
                 <th>Enlace</th><th>Puertos</th>
             </tr></thead><tbody>${links.map(l => `<tr><td><strong>${esc(l.name)}</strong></td><td>${(l.puertos || []).map(p =>
@@ -1006,6 +1006,44 @@ async function viewSlice(main, sliceId) {
             </tbody></table></div>` : specLinksTable(topo.spec)}</div>
             <div class="card ${out ? "" : "hidden"}" id="slice-out-card"><div class="card-head"><h3>Resultado</h3><button class="btn small" id="close-out">Cerrar</button></div><div id="slice-out">${out}</div></div>`;
         $("#back").onclick = () => go(S.cache.sliceBack || (isDraft ? "drafts" : "slices"));
+        $$("[data-console-node]", main).forEach(b => b.onclick = () => {
+            const node = nodes.find(x => x.id === b.dataset.consoleNode);
+            if (!node) return;
+            const gw = node.gateway_ip || "10.20.11.250";
+            const imgLow = (node.imagen_nombre || "").toLowerCase();
+            const creds = imgLow.includes("cirros")
+                ? `Usuario: <code>cirros</code> · Contraseña: <code>gocubsgo</code>`
+                : `Usuario: <code>ubuntu</code> (autenticación vía <code>cloud-init</code> / clave configurada)`;
+            const nodeIps = (ipsByNode[node.name] || []).map(esc).join(", ") || "—";
+            let body = `<dl class="kv" style="margin-bottom:12px">
+                <dt>VM / Slice</dt><dd><strong>${esc(node.name)}</strong> · ${esc(summary.nombre)}</dd>
+                <dt>Cluster / Zona</dt><dd>${esc(node.cluster_nombre || "—")} · ${esc(summary.zona_nombre || "—")}</dd>
+                <dt>IP(s)</dt><dd>${nodeIps}</dd>
+                <dt>Credenciales</dt><dd>${creds}</dd>
+            </dl>`;
+            if (node.cluster_nombre === "openstack") {
+                body += `<div class="card" style="margin-bottom:0">
+                    <p style="margin-bottom:8px"><strong>Acceso en OpenStack (Horizon / noVNC):</strong></p>
+                    <p class="muted" style="margin-bottom:8px">Proyecto del slice: <code>slice-${summary.id}</code></p>
+                    <a class="btn small primary" href="${esc(`http://${gw}`)}" target="_blank" rel="noopener">Abrir Horizon ↗</a>
+                </div>`;
+            } else {
+                const disp = Number(node.puerto_vnc);
+                const hasVnc = !isNaN(disp) && disp > 0;
+                const hostVnc = hasVnc ? 5900 + disp : 5901;
+                const localPort = hasVnc ? 30000 + disp : 30001;
+                const sshPort = node.ssh_port || 5811;
+                const sshCmd = `ssh -NL ${localPort}:127.0.0.1:${hostVnc} ubuntu@${gw} -p ${sshPort}`;
+                body += `<div class="card" style="margin-bottom:0">
+                    <p style="margin-bottom:6px"><strong>1. Abre el túnel SSH desde tu PC:</strong></p>
+                    <pre id="console-cmd" style="margin-bottom:8px;white-space:pre-wrap;word-break:break-all">${esc(sshCmd)}</pre>
+                    <div class="actions" style="margin-bottom:10px"><button class="btn small" type="button" id="copy-console-cmd">Copiar comando</button></div>
+                    <p class="muted"><strong>2. Conecta tu cliente VNC</strong> (RealVNC / TigerVNC) a <code>127.0.0.1:${localPort}</code></p>
+                </div>`;
+            }
+            modal({ title: `Consola virtual · ${node.name}`, body, okText: "Cerrar", onOk: () => true });
+            if ($("#copy-console-cmd")) $("#copy-console-cmd").onclick = () => copy($("#console-cmd").textContent, "Comando SSH copiado");
+        });
         if (pendingApproval) bindApprovalActions(main, () => go(S.cache.sliceBack || "approvals"));
         $("#close-out").onclick = () => $("#slice-out-card").classList.add("hidden");
         const n = topo.numero_version;
@@ -1163,15 +1201,34 @@ async function viewEditor(main, ctx) {
             <div class="actions"><button class="btn" id="back">Cancelar</button></div></div>
         <div class="editor-split">
             <div class="editor-main">
-                ${mode === "create" ? `<div class="card"><div class="grid form-3">
-                    <label>Nombre del slice<input id="f-name" placeholder="mi-slice" maxlength="200"></label>
-                    <label>Zona<select id="f-zone">${zones.filter(z => z.estado === "ACTIVE").map(z => `<option value="${z.id}">${esc(z.nombre)}${z.cluster_id === 2 ? " (OpenStack)" : z.cluster_id === 1 ? " (Linux)" : ""}</option>`).join("")}</select></label>
-                    <label>Plantilla rápida<div class="actions" style="margin-top:6px;flex-wrap:nowrap">
-                        <select id="f-preset"><option value="custom">Personalizado</option><option value="lineal">Lineal</option><option value="anillo">Anillo</option><option value="malla">Malla</option><option value="arbol">Árbol</option><option value="bus">Bus</option></select>
-                        <input id="f-preset-n" type="number" min="2" max="12" value="3" style="width:72px" title="Cantidad de VMs">
-                        <button class="btn small" type="button" id="apply-preset">Aplicar</button>
-                    </div></label>
-                </div></div>` : ""}
+                ${mode !== "update" ? `<div class="card">
+                    ${mode === "create" ? `<div class="grid form-3">
+                        <label>Nombre del slice<input id="f-name" placeholder="mi-slice" maxlength="200"></label>
+                        <label>Zona<select id="f-zone">${zones.filter(z => z.estado === "ACTIVE").map(z => `<option value="${z.id}">${esc(z.nombre)}${z.cluster_id === 2 ? " (OpenStack)" : z.cluster_id === 1 ? " (Linux)" : ""}</option>`).join("")}</select></label>
+                        <label>Plantilla rápida<div class="actions" style="margin-top:6px;flex-wrap:nowrap">
+                            <select id="f-preset"><option value="custom">Personalizado</option><option value="lineal">Lineal</option><option value="anillo">Anillo</option><option value="malla">Malla</option><option value="arbol">Árbol</option><option value="bus">Bus</option></select>
+                            <input id="f-preset-n" type="number" min="2" max="12" value="3" style="width:72px" title="Cantidad de VMs">
+                            <button class="btn small" type="button" id="apply-preset">Aplicar</button>
+                        </div></label>
+                    </div>` : `<div class="grid form-2">
+                        <label>Plantilla rápida<div class="actions" style="margin-top:6px;flex-wrap:nowrap">
+                            <select id="f-preset"><option value="custom">Personalizado</option><option value="lineal">Lineal</option><option value="anillo">Anillo</option><option value="malla">Malla</option><option value="arbol">Árbol</option><option value="bus">Bus</option></select>
+                            <input id="f-preset-n" type="number" min="2" max="12" value="3" style="width:72px" title="Cantidad de VMs">
+                            <button class="btn small" type="button" id="apply-preset">Aplicar</button>
+                        </div></label>
+                        <div>
+                            <div class="muted" style="font-size:12px;margin-bottom:6px">Al aplicar plantilla</div>
+                            <div class="actions" style="align-items:center">
+                                <label class="check"><input type="checkbox" id="f-preset-append" checked> Agregar sin borrar actuales</label>
+                                <select id="f-preset-anchor" style="width:auto" title="Conectar nueva topología a una VM existente"><option value="">Sin enlazar</option></select>
+                            </div>
+                        </div>
+                    </div>`}
+                    ${mode === "create" ? `<div class="actions" style="margin-top:10px;align-items:center">
+                        <label class="check"><input type="checkbox" id="f-preset-append"> Combinar con VMs actuales</label>
+                        <select id="f-preset-anchor" style="width:auto" title="Conectar nueva topología a una VM existente"><option value="">Sin enlazar</option></select>
+                    </div>` : ""}
+                </div>` : ""}
                 <div class="tabs"><button class="tab active" data-t="form">Formulario</button><button class="tab" data-t="json">JSON</button></div>
                 <div id="pane-form">
                     <div class="card">
@@ -1269,6 +1326,10 @@ async function viewEditor(main, ctx) {
             <button class="btn small danger" data-del-vm="${i}">✕</button>
         </div>`).join("") || `<div class="empty">Agrega al menos una VM.</div>`;
         const names = spec.vms.map(v => v.name).filter(Boolean);
+        if ($("#f-preset-anchor")) {
+            const curAnchor = $("#f-preset-anchor").value;
+            $("#f-preset-anchor").innerHTML = `<option value="">Sin enlazar</option>${names.map(n => `<option value="${esc(n)}" ${curAnchor === n ? "selected" : ""}>Conectar a ${esc(n)}</option>`).join("")}`;
+        }
         $("#links").innerHTML = spec.links.map((l, i) => l.endpoints.length > 2
             ? `<div class="row link">
                 <input data-l="${i}" data-k="name" value="${esc(l.name)}" placeholder="nombre">
@@ -1333,8 +1394,37 @@ async function viewEditor(main, ctx) {
         if (type === "custom") return;
         const imgs = imagesFor();
         const preset = buildTopologyPreset(type, $("#f-preset-n").value, (flavors[0] || {}).name || "", (imgs[0] || {}).nombre || "");
-        spec.vms = preset.vms;
-        spec.links = preset.links;
+        const appendMode = $("#f-preset-append") && $("#f-preset-append").checked && spec.vms.length > 0;
+        if (!appendMode) {
+            spec.vms = preset.vms;
+            spec.links = preset.links;
+        } else {
+            const usedNames = new Set(spec.vms.map(v => v.name));
+            const renameMap = {};
+            let idx = 1;
+            preset.vms.forEach(v => {
+                while (usedNames.has(`vm${idx}`)) idx++;
+                const nextName = `vm${idx}`;
+                usedNames.add(nextName);
+                renameMap[v.name] = nextName;
+                spec.vms.push({ ...v, name: nextName });
+            });
+            const usedLinks = new Set(spec.links.map(l => l.name));
+            preset.links.forEach(l => {
+                const mapped = l.endpoints.map(ep => renameMap[ep] || ep);
+                let lname = `l-${mapped[0]}-${mapped[mapped.length - 1]}`;
+                let n = 1;
+                while (usedLinks.has(lname)) lname = `l-${mapped[0]}-${mapped[mapped.length - 1]}-${++n}`;
+                usedLinks.add(lname);
+                spec.links.push({ name: lname, endpoints: mapped });
+            });
+            const anchor = $("#f-preset-anchor") ? $("#f-preset-anchor").value : "";
+            const firstNew = renameMap[preset.vms[0].name];
+            if (anchor && firstNew && usedNames.has(anchor)) {
+                spec.links.push({ name: `l-${anchor}-${firstNew}`, endpoints: [anchor, firstNew] });
+            }
+            toast(`Se agregaron ${preset.vms.length} VMs (${type}) al diseño.`, "ok");
+        }
         draw();
     };
     if ($("#apply-all")) $("#apply-all").onclick = () => {
@@ -1779,12 +1869,27 @@ async function viewUsers(main) {
 
 async function viewCatalog(main) {
     if (S.rol !== "admin") return go("home");
-    const [zones, flavors, images] = await Promise.all([get("/cruds/zones"), get("/cruds/flavors?active_only=false"), get("/cruds/images?active_only=false")]);
+    const [zones, flavors, images, servers] = await Promise.all([
+        get("/cruds/zones"),
+        get("/cruds/flavors?active_only=false"),
+        get("/cruds/images?active_only=false"),
+        get("/cruds/servers").catch(() => []),
+    ]);
     const clusterBadge = id => id === 1
         ? `<span class="badge b-blue">Linux</span>`
         : id === 2
             ? `<span class="badge b-purple">OpenStack</span>`
             : `<span class="badge b-gray">Todos</span>`;
+    const zoneNameById = Object.fromEntries(zones.map(z => [z.id, z.nombre]));
+    const zoneClusterById = Object.fromEntries(zones.map(z => [z.id, z.cluster_id]));
+    const zoneCapSummary = z => {
+        const zs = servers.filter(s => s.zona_id === z.id);
+        if (!zs.length) return `<span class="muted">Sin servidores</span>`;
+        const freeCpu = zs.reduce((a, s) => a + Math.max(0, s.total_cpu_cores - (s.vcpu_reserved || 0)), 0);
+        const freeRam = zs.reduce((a, s) => a + Math.max(0, s.total_ram_mb - (s.vram_mb_reserved || 0)), 0);
+        const freeDisk = zs.reduce((a, s) => a + Math.max(0, s.total_disk_mb - (s.vdisk_mb_reserved || 0)), 0);
+        return `<strong>${zs.length}</strong> srv · <span class="muted">${freeCpu}c / ${fmtMb(freeRam)} / ${fmtMb(freeDisk)} libres</span>`;
+    };
     main.innerHTML = `<div class="page-head">
             <div><h2>Catálogo</h2><p class="muted">Zonas, flavors e imágenes disponibles</p></div>
             <div class="actions">
@@ -1792,15 +1897,118 @@ async function viewCatalog(main) {
                 <button class="btn" id="reload">Actualizar</button>
             </div>
         </div>
-        <div class="card"><h3>Zonas de disponibilidad</h3><div class="table-wrap"><table><thead><tr>
-            <th>ID</th><th>Nombre</th><th>Cluster</th><th>Estado</th><th>CPU (def/máx)</th><th>RAM (def/máx)</th><th>Disco (def/máx)</th>
-        </tr></thead><tbody>${zones.map(z => `<tr><td>${z.id}</td><td><strong>${esc(z.nombre)}</strong></td><td>${clusterBadge(z.cluster_id)}</td><td>${badge(z.estado)}</td>
-            <td>x${z.cpu_allocation_ratio_default} / x${z.cpu_allocation_ratio_limit}</td><td>x${z.ram_allocation_ratio_default} / x${z.ram_allocation_ratio_limit}</td>
-            <td>x${z.disk_allocation_ratio_default} / x${z.disk_allocation_ratio_limit}</td></tr>`).join("")}</tbody></table></div></div>
+        <div class="card">
+            <div class="card-head">
+                <h3>Zonas de disponibilidad</h3>
+                <button class="btn small primary" id="new-zone">+ Nueva zona</button>
+            </div>
+            <div class="table-wrap"><table><thead><tr>
+                <th>ID</th><th>Nombre</th><th>Cluster</th><th>Estado</th><th>Servidores y espacio libre</th><th>Niveles</th><th>CPU (def/máx)</th><th>RAM (def/máx)</th><th>Disco (def/máx)</th><th></th>
+            </tr></thead><tbody>${zones.map(z => `<tr><td>${z.id}</td><td><strong>${esc(z.nombre)}</strong></td><td>${clusterBadge(z.cluster_id)}</td><td>${badge(z.estado)}</td>
+                <td>${zoneCapSummary(z)}</td>
+                <td>${(z.niveles || []).length ? z.niveles.map(n => `<span class="badge b-gray">${esc(n)}</span>`).join(" ") : `<span class="muted">Ninguno</span>`}</td>
+                <td>x${z.cpu_allocation_ratio_default} / x${z.cpu_allocation_ratio_limit}</td><td>x${z.ram_allocation_ratio_default} / x${z.ram_allocation_ratio_limit}</td>
+                <td>x${z.disk_allocation_ratio_default} / x${z.disk_allocation_ratio_limit}</td>
+                <td><button class="btn small" data-edit-zone="${z.id}">Editar</button></td></tr>`).join("")}</tbody></table></div>
+        </div>
         <div class="grid cols-2">
             <div class="card"><h3>Flavors</h3><div id="cat-flavors"></div></div>
             <div class="card"><h3>Imágenes</h3><div id="cat-images"></div></div>
         </div>`;
+
+    const openZoneModal = (z = null) => {
+        const isEdit = Boolean(z);
+        const curNiveles = new Set(z ? (z.niveles || []) : ["avanzado"]);
+        const renderServersPicker = clusterId => {
+            const candidates = servers.filter(s => (zoneClusterById[s.zona_id] ?? clusterId) === clusterId);
+            if (!candidates.length) return `<p class="muted">No hay servidores registrados en este cluster.</p>`;
+            return `<div class="table-wrap" style="max-height:190px;overflow:auto"><table><thead><tr>
+                <th></th><th>Servidor</th><th>Zona actual</th><th>Libre (vCPU / RAM / Disco)</th>
+            </tr></thead><tbody>${candidates.map(s => {
+                const inThis = z && s.zona_id === z.id;
+                const hasRes = (s.vcpu_reserved || 0) > 0 || (s.vram_mb_reserved || 0) > 0 || (s.vdisk_mb_reserved || 0) > 0;
+                const locked = !inThis && hasRes;
+                const fCpu = Math.max(0, s.total_cpu_cores - (s.vcpu_reserved || 0));
+                const fRam = Math.max(0, s.total_ram_mb - (s.vram_mb_reserved || 0));
+                const fDisk = Math.max(0, s.total_disk_mb - (s.vdisk_mb_reserved || 0));
+                return `<tr>
+                    <td><input type="checkbox" name="z-srv" value="${s.id}" ${inThis ? "checked" : ""} ${locked ? "disabled" : ""}></td>
+                    <td><strong>#${s.id}</strong> <span class="muted">${esc(ip(s.ip_serv))}</span></td>
+                    <td>${esc(zoneNameById[s.zona_id] || "—")}${locked ? ` <span class="badge b-yellow">En uso</span>` : ""}</td>
+                    <td class="muted">${fCpu}/${s.total_cpu_cores}c · ${fmtMb(fRam)}/${fmtMb(s.total_ram_mb)} · ${fmtMb(fDisk)}/${fmtMb(s.total_disk_mb)}</td>
+                </tr>`;
+            }).join("")}</tbody></table></div>`;
+        };
+        const initCluster = z ? Number(z.cluster_id || 1) : 1;
+        modal({
+            title: isEdit ? `Editar zona ${z.nombre}` : "Nueva zona de disponibilidad",
+            body: `
+                <div class="grid form-3">
+                    <label>Nombre<input id="z-nombre" value="${esc(z ? z.nombre : "")}" placeholder="ej. linx-3" maxlength="60"></label>
+                    <label>Cluster<select id="z-cluster" ${isEdit ? "disabled" : ""}>
+                        <option value="1" ${initCluster === 1 ? "selected" : ""}>Linux</option>
+                        <option value="2" ${initCluster === 2 ? "selected" : ""}>OpenStack</option>
+                    </select></label>
+                    <label>Estado<select id="z-estado">
+                        ${["ACTIVE", "MAINTENANCE", "DOWN"].map(st => `<option value="${st}" ${(z ? z.estado : "ACTIVE") === st ? "selected" : ""}>${st}</option>`).join("")}
+                    </select></label>
+                </div>
+                <div class="grid form-3" style="margin-top:8px">
+                    <label>CPU def<input id="z-cpu-d" type="number" step="0.1" min="1" value="${z ? z.cpu_allocation_ratio_default : 1.0}"></label>
+                    <label>RAM def<input id="z-ram-d" type="number" step="0.1" min="1" value="${z ? z.ram_allocation_ratio_default : 1.0}"></label>
+                    <label>Disco def<input id="z-dsk-d" type="number" step="0.1" min="1" value="${z ? z.disk_allocation_ratio_default : 1.0}"></label>
+                    <label>CPU máx<input id="z-cpu-l" type="number" step="0.1" min="1" value="${z ? z.cpu_allocation_ratio_limit : 1.5}"></label>
+                    <label>RAM máx<input id="z-ram-l" type="number" step="0.1" min="1" value="${z ? z.ram_allocation_ratio_limit : 1.5}"></label>
+                    <label>Disco máx<input id="z-dsk-l" type="number" step="0.1" min="1" value="${z ? z.disk_allocation_ratio_limit : 1.5}"></label>
+                </div>
+                <div style="margin-top:10px">
+                    <div class="muted" style="font-size:12px;margin-bottom:4px">Niveles con acceso</div>
+                    <div class="actions">
+                        <label class="check"><input type="checkbox" name="z-lvl" value="1" ${curNiveles.has("basico") ? "checked" : ""}> basico</label>
+                        <label class="check"><input type="checkbox" name="z-lvl" value="2" ${curNiveles.has("avanzado") ? "checked" : ""}> avanzado</label>
+                    </div>
+                </div>
+                <div style="margin-top:10px">
+                    <div class="muted" style="font-size:12px;margin-bottom:4px">Asignar servidores libres del cluster (no se mueven servidores con VMs activas)</div>
+                    <div id="z-srv-box">${renderServersPicker(initCluster)}</div>
+                </div>`,
+            okText: isEdit ? "Guardar cambios" : "Crear zona",
+            onOk: async () => {
+                const nombre = $("#z-nombre").value.trim();
+                if (nombre.length < 2) return toast("Ingresa un nombre válido (mín. 2 caracteres).", "err"), false;
+                const cluster_id = Number($("#z-cluster").value);
+                const payload = {
+                    nombre,
+                    estado: $("#z-estado").value,
+                    cpu_allocation_ratio_default: Number($("#z-cpu-d").value),
+                    cpu_allocation_ratio_limit: Number($("#z-cpu-l").value),
+                    ram_allocation_ratio_default: Number($("#z-ram-d").value),
+                    ram_allocation_ratio_limit: Number($("#z-ram-l").value),
+                    disk_allocation_ratio_default: Number($("#z-dsk-d").value),
+                    disk_allocation_ratio_limit: Number($("#z-dsk-l").value),
+                    nivel_ids: $$("input[name='z-lvl']:checked").map(x => Number(x.value)),
+                    server_ids: $$("input[name='z-srv']:checked:not(:disabled)").map(x => Number(x.value)),
+                };
+                if (!isEdit) payload.cluster_id = cluster_id;
+                if (isEdit) {
+                    await api("PATCH", `/slices/zones/${z.id}`, payload);
+                    toast(`Zona '${nombre}' actualizada.`, "ok");
+                } else {
+                    await post("/slices/zones", payload);
+                    toast(`Zona '${nombre}' creada.`, "ok");
+                }
+                delete S.cache.zones;
+                go("catalog");
+            },
+        });
+        if ($("#z-cluster") && !isEdit) {
+            $("#z-cluster").onchange = () => {
+                $("#z-srv-box").innerHTML = renderServersPicker(Number($("#z-cluster").value));
+            };
+        }
+    };
+    $("#new-zone").onclick = () => openZoneModal();
+    $$("[data-edit-zone]", main).forEach(b => b.onclick = () => openZoneModal(zones.find(x => x.id === Number(b.dataset.editZone))));
 
     const renderCatalog = (q = "") => {
         const s = q.trim().toLowerCase();

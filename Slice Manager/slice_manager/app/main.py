@@ -12,6 +12,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from contracts.errors import ErrorCode, ErrorResponse
 from slice_manager.app.api.deployments import router as api_router
 from slice_manager.app.api.slices import router as slices_router
+from slice_manager.app.api.zones import router as zones_router
 from slice_manager.app.config import get_settings
 from slice_manager.app.domain.errors import DomainError, InsufficientCapacityError
 from slice_manager.app.domain.slice_service import SliceService
@@ -64,6 +65,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Slice Manager", version="0.1.0", lifespan=lifespan)
 app.include_router(api_router, prefix="/api/v1")
 app.include_router(slices_router, prefix="/api/v1")
+app.include_router(zones_router, prefix="/api/v1")
 app.include_router(internal_router, prefix="/internal")
 
 

@@ -40,6 +40,7 @@ class ZoneResponse(BaseModel):
     ram_allocation_ratio_limit: float
     disk_allocation_ratio_default: float
     disk_allocation_ratio_limit: float
+    niveles: List[str] = []
 
 
 class QuotaUsage(BaseModel):
@@ -85,6 +86,9 @@ class SliceNodeDetail(BaseModel):
     puerto_vnc: Optional[int] = None
     servidor_id: Optional[int] = None
     servidor_ip: Optional[str] = None
+    ssh_port: Optional[int] = None
+    gateway_ip: Optional[str] = None
+    cluster_nombre: Optional[str] = None
 
 
 class SlicePortDetail(BaseModel):

@@ -149,8 +149,9 @@ def _error(response: requests.Response, method: str, path: str) -> Exception:
 
 def _send(method: str, target: str, **kwargs: Any) -> requests.Response:
     _ensure_tunnel()
+    timeout = kwargs.pop("timeout", config.HTTP_TIMEOUT)
     try:
-        return _session().request(method, target, timeout=config.HTTP_TIMEOUT, **kwargs)
+        return _session().request(method, target, timeout=timeout, **kwargs)
     except requests.Timeout as exc:
         raise RetryableError("OPENSTACK_TIMEOUT", f"{method} {target}") from exc
     except requests.ConnectionError as exc:

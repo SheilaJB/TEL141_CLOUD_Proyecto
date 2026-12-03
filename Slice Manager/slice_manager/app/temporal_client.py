@@ -2,12 +2,13 @@ import asyncio
 import os
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import TemporalError, WorkflowAlreadyStartedError
 
-from contracts.queues import OPENSTACK_QUEUE, ORCHESTRATOR_QUEUE
+from contracts.queues import LINUX_QUEUE, OPENSTACK_QUEUE, ORCHESTRATOR_QUEUE
 from slice_manager.app.config import Settings
 from slice_manager.app.domain.errors import WorkflowStartError
 
@@ -111,6 +112,42 @@ class TemporalWorkflowClient:
             return dict(result or {})
         except (TemporalError, TimeoutError, OSError) as exc:
             raise WorkflowStartError(f"OpenStack console lookup failed: {_failure_detail(exc)}") from exc
+
+    async def run_linux_image_op(self, op: str, payload: dict[str, Any]) -> Any:
+        client = await self._get_client()
+        task_queue = os.getenv("LINUX_ADAPTER_TEMPORAL_TASK_QUEUE", LINUX_QUEUE)
+        timeout_s = 910 if op == "import" else 70
+        try:
+            return await asyncio.wait_for(
+                client.execute_workflow(
+                    "LinuxImageWorkflow",
+                    args=[op, payload],
+                    id=f"linux-img-{op}-{uuid.uuid4().hex[:10]}",
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=timeout_s),
+                ),
+                timeout=float(timeout_s + 5),
+            )
+        except (TemporalError, TimeoutError, OSError) as exc:
+            raise WorkflowStartError(f"Linux image {op} failed: {_failure_detail(exc)}") from exc
+
+    async def run_openstack_image_op(self, op: str, payload: dict[str, Any]) -> Any:
+        client = await self._get_client()
+        task_queue = os.getenv("OPENSTACK_ADAPTER_TEMPORAL_TASK_QUEUE", OPENSTACK_QUEUE)
+        timeout_s = 910 if op == "import" else 70
+        try:
+            return await asyncio.wait_for(
+                client.execute_workflow(
+                    "OpenStackImageWorkflow",
+                    args=[op, payload],
+                    id=f"os-img-{op}-{uuid.uuid4().hex[:10]}",
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=timeout_s),
+                ),
+                timeout=float(timeout_s + 5),
+            )
+        except (TemporalError, TimeoutError, OSError) as exc:
+            raise WorkflowStartError(f"OpenStack image {op} failed: {_failure_detail(exc)}") from exc
 
     async def _get_client(self) -> Client:
         if self._client is not None:

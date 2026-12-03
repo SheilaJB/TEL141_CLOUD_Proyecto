@@ -10,6 +10,7 @@ from temporalio.worker import Worker
 from contracts.queues import LINUX_QUEUE
 
 from .activities import ADAPTER_ACTIVITIES
+from .images import LinuxImageWorkflow, linux_image_op
 
 
 async def run_worker() -> None:
@@ -21,7 +22,8 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=os.getenv("LINUX_ADAPTER_TEMPORAL_TASK_QUEUE", LINUX_QUEUE),
-        activities=ADAPTER_ACTIVITIES,
+        workflows=[LinuxImageWorkflow],
+        activities=[*ADAPTER_ACTIVITIES, linux_image_op],
     )
     await worker.run()
 

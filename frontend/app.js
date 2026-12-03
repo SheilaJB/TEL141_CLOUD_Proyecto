@@ -156,6 +156,27 @@ async function cached(key, path) {
     return S.cache[key];
 }
 
+async function uploadBinary(path, file) {
+    const sendOnce = async () => {
+        const headers = { "Content-Type": "application/octet-stream" };
+        if (S.token) headers.Authorization = `Bearer ${S.token}`;
+        const res = await fetch(API + path, { method: "POST", headers, body: file });
+        const text = await res.text();
+        let data = null;
+        if (text) {
+            try { data = JSON.parse(text); } catch { data = { detail: text }; }
+        }
+        if (!res.ok) throw new ApiError(res.status, data);
+        return data;
+    };
+    try {
+        return await sendOnce();
+    } catch (err) {
+        if (err.status === 401 && await tryRefresh()) return sendOnce();
+        throw err;
+    }
+}
+
 function modal({ title, body, okText = "Aceptar", okClass = "primary", wide = false, onOk }) {
     $(".modal-card").classList.toggle("wide", Boolean(wide));
     $("#modal-title").textContent = title;
@@ -1934,12 +1955,18 @@ async function viewUsers(main) {
 
 async function viewCatalog(main) {
     if (S.rol !== "admin") return go("home");
-    const [zones, flavors, images, servers] = await Promise.all([
+    const [zones, flavors, images, servers, adminImgMeta] = await Promise.all([
         get("/cruds/zones"),
         get("/cruds/flavors?active_only=false"),
         get("/cruds/images?active_only=false"),
         get("/cruds/servers").catch(() => []),
+        get("/slices/images").catch(() => null),
     ]);
+    const activeNodesByImg = Object.fromEntries(
+        ((adminImgMeta && adminImgMeta.images) || []).map(i => [i.id, i.active_nodes || 0])
+    );
+    const mergedImages = (adminImgMeta && adminImgMeta.images && adminImgMeta.images.length) ? adminImgMeta.images : images;
+    const linuxServers = (adminImgMeta && adminImgMeta.linux_servers) || servers.filter(s => (zones.find(z => z.id === s.zona_id)?.cluster_id || 1) === 1);
     const clusterBadge = id => id === 1
         ? `<span class="badge b-blue">Linux</span>`
         : id === 2
@@ -1978,7 +2005,17 @@ async function viewCatalog(main) {
         </div>
         <div class="grid cols-2">
             <div class="card"><h3>Flavors</h3><div id="cat-flavors"></div></div>
-            <div class="card"><h3>Imágenes</h3><div id="cat-images"></div></div>
+            <div class="card">
+                <div class="card-head" style="flex-wrap:wrap;gap:8px">
+                    <h3>Imágenes</h3>
+                    <div class="actions" style="flex-wrap:wrap">
+                        <button class="btn small" id="check-img-storage" title="Ver espacio en workers Linux">Espacio Linux</button>
+                        <button class="btn small" id="purge-images-btn" title="Borrar imágenes base sin uso">Purgar sin uso</button>
+                        <button class="btn small primary" id="import-image-btn">+ Importar imagen</button>
+                    </div>
+                </div>
+                <div id="cat-images"></div>
+            </div>
         </div>`;
 
     const openZoneModal = (z = null) => {
@@ -2079,17 +2116,193 @@ async function viewCatalog(main) {
     const renderCatalog = (q = "") => {
         const s = q.trim().toLowerCase();
         const flv = !s ? flavors : flavors.filter(f => (f.name || "").toLowerCase().includes(s) || (f.descripcion || "").toLowerCase().includes(s));
-        const img = !s ? images : images.filter(i => (i.nombre || "").toLowerCase().includes(s) || (i.ruta_referencia || "").toLowerCase().includes(s));
+        const img = !s ? mergedImages : mergedImages.filter(i => (i.nombre || "").toLowerCase().includes(s) || (i.ruta_referencia || "").toLowerCase().includes(s));
         $("#cat-flavors").innerHTML = flv.length ? `<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>vCPU</th><th>RAM</th><th>Disco</th><th>Estado</th></tr></thead><tbody>
             ${flv.map(f => `<tr><td><strong>${esc(f.name)}</strong><div class="muted">${esc(f.descripcion || "")}</div></td><td>${f.vcpu}</td><td>${fmtMb(f.vram_mb)}</td><td>${fmtMb(f.vdisk_mb)}</td><td>${f.activo ? `<span class="badge b-green">ACTIVE</span>` : `<span class="badge b-gray">INACTIVE</span>`}</td></tr>`).join("")}
         </tbody></table></div>` : `<div class="empty">Sin coincidencias.</div>`;
-        $("#cat-images").innerHTML = img.length ? `<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Cluster</th><th>Referencia</th><th>cloud-init</th><th>Estado</th></tr></thead><tbody>
-            ${img.map(i => `<tr><td><strong>${esc(i.nombre)}</strong></td><td>${clusterBadge(i.cluster_compatible)}</td><td class="muted">${esc(i.ruta_referencia)}</td><td>${i.cloud_init ? `<span class="badge b-blue">Sí</span>` : `<span class="badge b-gray">No</span>`}</td><td>${badge(i.estado)}</td></tr>`).join("")}
+        $("#cat-images").innerHTML = img.length ? `<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Cluster</th><th>Referencia</th><th>cloud-init</th><th>VMs</th><th>Estado</th><th></th></tr></thead><tbody>
+            ${img.map(i => {
+                const used = i.active_nodes ?? activeNodesByImg[i.id] ?? 0;
+                const canDel = i.estado !== "DELETED" && used === 0;
+                return `<tr><td><strong>${esc(i.nombre)}</strong>${i.diskmb_size ? `<div class="muted">${fmtMb(i.diskmb_size)}</div>` : ""}</td><td>${clusterBadge(i.cluster_compatible)}</td><td class="muted">${esc(i.ruta_referencia)}</td><td>${i.cloud_init ? `<span class="badge b-blue">Sí</span>` : `<span class="badge b-gray">No</span>`}</td><td>${used}</td><td>${badge(i.estado)}</td><td>${i.estado !== "DELETED" ? `<button class="btn small danger" data-del-img="${i.id}" ${canDel ? "" : `disabled title="En uso por ${used} VM(s)"`}>Eliminar</button>` : ""}</td></tr>`;
+            }).join("")}
         </tbody></table></div>` : `<div class="empty">Sin coincidencias.</div>`;
+        $$("[data-del-img]", $("#cat-images")).forEach(b => b.onclick = () => {
+            const target = mergedImages.find(x => x.id === Number(b.dataset.delImg));
+            if (!target) return;
+            confirmModal(
+                `Eliminar imagen · ${target.nombre}`,
+                `Se eliminará '${target.ruta_referencia}' del almacenamiento del cluster compatible (si ninguna otra imagen activa la comparte) y pasará a estado DELETED.`,
+                "Eliminar",
+                "danger",
+                async () => {
+                    await api("DELETE", `/slices/images/${target.id}`);
+                    toast(`Imagen '${target.nombre}' eliminada.`, "ok");
+                    delete S.cache.images;
+                    go("catalog");
+                }
+            );
+        });
     };
     renderCatalog();
     $("#cat-search").oninput = e => renderCatalog(e.target.value);
     $("#reload").onclick = () => go("catalog");
+
+    $("#check-img-storage").onclick = () => {
+        modal({
+            title: "Almacenamiento de imágenes · Workers Linux",
+            wide: true,
+            body: `<div id="img-stor-body">${loading("Consultando disco en workers Linux...")}</div>`,
+            okText: "Cerrar",
+            onOk: () => true,
+        });
+        get("/slices/images/storage").then(res => {
+            const box = $("#img-stor-body");
+            if (!box) return;
+            const list = res?.servers || [];
+            box.innerHTML = list.length ? `<div class="table-wrap"><table><thead><tr>
+                <th>Servidor</th><th>Espacio libre</th><th>Archivos en base/</th><th>Estado</th>
+            </tr></thead><tbody>${list.map(s => `<tr>
+                <td><strong>#${s.server_id}</strong> <span class="muted">${esc(s.ip)}</span></td>
+                <td>${s.error ? "—" : `${fmtMb(s.free_mb)} / ${fmtMb(s.total_mb)}`}</td>
+                <td class="muted">${(s.files || []).length ? s.files.map(esc).join(", ") : "—"}</td>
+                <td>${s.error ? `<span class="badge b-red">${esc(s.error)}</span>` : `<span class="badge b-green">OK</span>`}</td>
+            </tr>`).join("")}</tbody></table></div>` : `<div class="empty">No hay workers Linux activos.</div>`;
+        }).catch(err => {
+            const box = $("#img-stor-body");
+            if (box) box.innerHTML = `<p style="color:var(--red)">${esc(errorText(err))}</p>`;
+        });
+    };
+
+    $("#purge-images-btn").onclick = () => {
+        confirmModal(
+            "Purgar imágenes sin uso",
+            "Se eliminarán los archivos base en los workers Linux (y en Glance de registros ya borrados) que no pertenezcan a ninguna imagen ACTIVE ni a VMs existentes. ¿Continuar?",
+            "Purgar almacenamiento",
+            "danger",
+            async () => {
+                const res = await post("/slices/images/purge-unused", {});
+                const linuxDel = (res?.linux?.removed || []).length;
+                const osDel = (res?.openstack_removed || []).length;
+                toast(`Limpieza completada (${linuxDel} archivo(s) Linux, ${osDel} en Glance).`, "ok");
+                delete S.cache.images;
+                go("catalog");
+            }
+        );
+    };
+
+    $("#import-image-btn").onclick = () => {
+        const srvTable = linuxServers.length ? `<div class="table-wrap" style="max-height:145px;overflow:auto"><table><thead><tr>
+            <th></th><th>Servidor Linux</th><th>Zona</th><th>Disco físico</th>
+        </tr></thead><tbody>${linuxServers.map(s => `<tr>
+            <td><input type="checkbox" name="img-srv" value="${s.id}" checked></td>
+            <td><strong>#${s.id}</strong> <span class="muted">${esc(ip(s.ip || s.ip_serv))}</span></td>
+            <td>${esc(s.zona_nombre || zoneNameById[s.zona_id] || "—")}</td>
+            <td class="muted">${fmtMb(s.total_disk_mb)}</td>
+        </tr>`).join("")}</tbody></table></div>` : `<p class="muted">No hay servidores Linux ACTIVE registrados.</p>`;
+
+        modal({
+            title: "Importar imagen de VM",
+            wide: true,
+            body: `
+                <div class="grid form-3">
+                    <label>Nombre en catálogo<input id="img-nombre" placeholder="ej. Debian 12" maxlength="80"></label>
+                    <label>Referencia (archivo / Glance)<input id="img-ref" placeholder="ej. debian-12.qcow2" maxlength="120"></label>
+                    <label>Plataforma destino<select id="img-platform">
+                        <option value="both">Ambas (Linux + OpenStack)</option>
+                        <option value="linux">Solo Linux</option>
+                        <option value="openstack">Solo OpenStack (Glance)</option>
+                    </select></label>
+                </div>
+                <div class="grid form-3" style="margin-top:8px">
+                    <label>Formato disco<select id="img-format">
+                        <option value="qcow2">qcow2</option>
+                        <option value="raw">raw</option>
+                    </select></label>
+                    <label>Disco mín. (MB, opcional)<input id="img-disk" type="number" min="64" placeholder="Auto"></label>
+                    <label class="check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="img-cloudinit" checked> Soporta cloud-init</label>
+                </div>
+                <div style="margin-top:10px">
+                    <div class="actions" style="margin-bottom:6px">
+                        <label class="check"><input type="radio" name="img-src" value="file" checked> Subir archivo (.qcow2 / .img)</label>
+                        <label class="check"><input type="radio" name="img-src" value="url"> Importar desde URL HTTP/HTTPS</label>
+                    </div>
+                    <div id="img-file-wrap"><input id="img-file" type="file" accept=".img,.qcow2,.raw,.iso"></div>
+                    <div id="img-url-wrap" class="hidden"><input id="img-url" type="url" placeholder="https://.../imagen.img"></div>
+                </div>
+                <div id="img-linux-box" style="margin-top:10px">
+                    <div class="muted" style="font-size:12px;margin-bottom:4px">Workers Linux destino (se recomienda copiar en todos los activos):</div>
+                    ${srvTable}
+                </div>
+                <p id="img-upload-status" class="muted" style="margin-top:8px;font-size:12px"></p>`,
+            okText: "Importar imagen",
+            onOk: async () => {
+                const nombre = $("#img-nombre").value.trim();
+                const ref = $("#img-ref").value.trim();
+                const platform = $("#img-platform").value;
+                const diskFormat = $("#img-format").value;
+                const diskRaw = $("#img-disk").value.trim();
+                const cloudInit = $("#img-cloudinit").checked;
+                const srcMode = document.querySelector("input[name='img-src']:checked").value;
+                const serverIds = $$("input[name='img-srv']:checked").map(x => Number(x.value));
+
+                if (nombre.length < 2) return toast("Ingresa un nombre válido (mín. 2 caracteres).", "err"), false;
+                if (!ref) return toast("Ingresa la referencia/nombre de archivo.", "err"), false;
+                if ((platform === "linux" || platform === "both") && !serverIds.length) {
+                    return toast("Selecciona al menos un worker Linux destino.", "err"), false;
+                }
+
+                const statusEl = $("#img-upload-status");
+                if (srcMode === "file") {
+                    const file = $("#img-file").files[0];
+                    if (!file) return toast("Selecciona un archivo de imagen.", "err"), false;
+                    statusEl.textContent = "Subiendo imagen y distribuyendo a las plataformas seleccionadas... no cierres esta ventana.";
+                    const q = new URLSearchParams({
+                        nombre,
+                        ruta_referencia: ref,
+                        platform,
+                        cloud_init: String(cloudInit),
+                        disk_format: diskFormat,
+                        server_ids: serverIds.join(","),
+                    });
+                    if (diskRaw) q.set("diskmb_size", diskRaw);
+                    await uploadBinary(`/slices/images/import-file?${q.toString()}`, file);
+                } else {
+                    const sourceUrl = $("#img-url").value.trim();
+                    if (!sourceUrl) return toast("Ingresa la URL de origen.", "err"), false;
+                    statusEl.textContent = "Descargando e importando imagen en las plataformas seleccionadas...";
+                    await post("/slices/images/import-url", {
+                        nombre,
+                        source_url: sourceUrl,
+                        ruta_referencia: ref,
+                        platform,
+                        cloud_init: cloudInit,
+                        diskmb_size: diskRaw ? Number(diskRaw) : null,
+                        disk_format: diskFormat,
+                        server_ids: serverIds,
+                    });
+                }
+                toast(`Imagen '${nombre}' importada correctamente.`, "ok");
+                delete S.cache.images;
+                go("catalog");
+            },
+        });
+        $("#img-file").onchange = () => {
+            const f = $("#img-file").files[0];
+            if (f && !$("#img-ref").value.trim()) {
+                $("#img-ref").value = f.name.replace(/[^A-Za-z0-9._-]/g, "-");
+            }
+        };
+        $$("input[name='img-src']").forEach(r => r.onchange = () => {
+            const isFile = r.value === "file" && r.checked;
+            $("#img-file-wrap").classList.toggle("hidden", !isFile);
+            $("#img-url-wrap").classList.toggle("hidden", isFile);
+        });
+        $("#img-platform").onchange = () => {
+            const p = $("#img-platform").value;
+            $("#img-linux-box").classList.toggle("hidden", p === "openstack");
+        };
+    };
 }
 
 function monColorBar(pct, tone = "") {

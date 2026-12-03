@@ -185,7 +185,7 @@ async def gateway_dispatcher(path: str, request: Request):
 
     # Identificar si es subida masiva (Streaming) o payload JSON normal
     content_type = request.headers.get("content-type", "")
-    is_streamed = content_type.startswith("multipart/form-data")
+    is_streamed = content_type.startswith("multipart/form-data") or content_type.startswith("application/octet-stream")
 
     if is_streamed:
         resp = await stream_request(request.method, target_url, forward_headers, request)

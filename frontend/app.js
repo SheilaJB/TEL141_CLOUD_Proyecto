@@ -2086,6 +2086,11 @@ async function viewMonitoring(main) {
                         <th>Categoría</th><th>Alerta</th><th>Severidad</th><th>Estado</th><th>Resumen</th><th>Detalle</th>
                     </tr></thead><tbody>${alerts.map(a => {
                         const isActive = a.state === "firing" || a.state === "pending";
+                        const whenText = isActive && a.active_at
+                            ? `<div class="muted" style="font-size:11px;margin-top:4px">Desde ${fmtDate(a.active_at)}</div>`
+                            : a.last_evaluation
+                                ? `<div class="muted" style="font-size:11px;margin-top:4px">Eval. ${fmtDate(a.last_evaluation)}</div>`
+                                : "";
                         const actionNote = isActive && a.action
                             ? `<div style="margin-top:6px;padding:6px 10px;border-left:3px solid ${a.severity === "critical" ? "var(--red)" : "var(--yellow)"};background:${a.severity === "critical" ? "rgba(239,68,68,.08)" : "rgba(245,158,11,.08)"};border-radius:4px;font-size:12px;color:var(--text)"><strong>Acción recomendada:</strong> ${esc(a.action)}</div>`
                             : "";
@@ -2093,7 +2098,7 @@ async function viewMonitoring(main) {
                             <td><span class="badge ${catBadges[a.category] || "b-gray"}">${esc(a.category || "GENERAL")}</span></td>
                             <td><strong>${esc(a.name)}</strong></td>
                             <td><span class="badge ${a.severity === "critical" ? "b-red" : "b-yellow"}">${esc(a.severity)}</span></td>
-                            <td>${a.state === "firing" ? badge("FIRING") : a.state === "pending" ? badge("PENDING") : `<span class="badge b-green">OK</span>`}</td>
+                            <td>${a.state === "firing" ? badge("FIRING") : a.state === "pending" ? badge("PENDING") : `<span class="badge b-green">OK</span>`}${whenText}</td>
                             <td>${esc(a.summary || "—")}</td>
                             <td class="muted"><div>${esc(a.description || "—")}</div>${actionNote}</td>
                         </tr>`;

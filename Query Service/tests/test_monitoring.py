@@ -302,25 +302,39 @@ class TestMonitoringIntegration(unittest.TestCase):
                                                 "type": "alerting",
                                                 "name": "DeployFallido",
                                                 "state": "firing",
+                                                "lastEvaluation": "2026-12-02T14:05:00Z",
                                                 "labels": {"severity": "critical", "category": "DESPLIEGUE"},
                                                 "annotations": {},
                                                 "alerts": [
                                                     {
+                                                        "state": "firing",
                                                         "activeAt": "2026-12-02T14:00:00Z",
                                                         "annotations": {
                                                             "summary": "1 despliegue FAILED",
                                                             "description": "Slice INCONSISTENT.",
                                                             "action": "Revisar Temporal en Detalle.",
                                                         },
-                                                    }
+                                                    },
+                                                    {
+                                                        "state": "pending",
+                                                        "activeAt": "2026-12-02T14:04:00Z",
+                                                        "annotations": {
+                                                            "summary": "2 despliegue FAILED",
+                                                            "description": "Otro slice.",
+                                                            "action": "Revisar Temporal en Detalle.",
+                                                        },
+                                                    },
                                                 ],
                                             },
                                             {
                                                 "type": "alerting",
                                                 "name": "CuotaAlta",
                                                 "state": "inactive",
+                                                "lastEvaluation": "2026-12-02T14:05:00Z",
                                                 "labels": {"severity": "warning", "category": "USUARIOS"},
                                                 "annotations": {
+                                                    "idle_summary": "Consumo de cuota por usuario (< 90%)",
+                                                    "idle_description": "Vigila si algun consumidor supera el 90%.",
                                                     "summary": "Consumidor {{ $labels.codigo }} al {{ $value }}%",
                                                     "description": "Cerca del limite de {{ $labels.recurso }}.",
                                                     "action": "Revisar cuota del consumidor.",
@@ -339,14 +353,19 @@ class TestMonitoringIntegration(unittest.TestCase):
             snap = asyncio.run(monitoring.fetch_prometheus_snapshot())
 
         self.assertTrue(snap["connected"])
-        self.assertEqual(len(snap["alerts"]), 2)
-        firing, inactive = snap["alerts"]
+        self.assertEqual(len(snap["alerts"]), 3)
+        firing, pending, inactive = snap["alerts"]
         self.assertEqual(firing.category, "DESPLIEGUE")
+        self.assertEqual(firing.state, "firing")
         self.assertEqual(firing.action, "Revisar Temporal en Detalle.")
         self.assertEqual(firing.active_at, "2026-12-02T14:00:00Z")
+        self.assertEqual(firing.last_evaluation, "2026-12-02T14:05:00Z")
+        self.assertEqual(pending.state, "pending")
+        self.assertEqual(pending.active_at, "2026-12-02T14:04:00Z")
         self.assertEqual(inactive.category, "USUARIOS")
-        self.assertEqual(inactive.summary, "Consumidor [codigo] al N%")
-        self.assertEqual(inactive.description, "Cerca del limite de [recurso].")
+        self.assertEqual(inactive.summary, "Consumo de cuota por usuario (< 90%)")
+        self.assertEqual(inactive.description, "Vigila si algun consumidor supera el 90%.")
+        self.assertEqual(inactive.last_evaluation, "2026-12-02T14:05:00Z")
         self.assertEqual(inactive.action, "Revisar cuota del consumidor.")
 
 

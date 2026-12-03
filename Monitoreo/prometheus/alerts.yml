@@ -8,6 +8,8 @@ groups:
           severity: critical
           category: PLATAFORMA
         annotations:
+          idle_summary: "Salud de servicios internos (Prometheus targets)"
+          idle_description: "Vigila que todos los exporters, Temporal y PostgreSQL respondan (alerta si caen > 1 min)."
           summary: "Servicio {{ $labels.job }} ({{ $labels.instance }}) fuera de línea"
           description: "Prometheus no logra recolectar métricas de {{ $labels.instance }} desde hace más de 1 minuto."
           action: "En app, revisa `docker compose ps` y `docker compose logs --tail=30` del servicio caído, luego reinícialo con `docker compose restart`."
@@ -19,6 +21,8 @@ groups:
           severity: critical
           category: PLATAFORMA
         annotations:
+          idle_summary: "Disponibilidad de PostgreSQL"
+          idle_description: "Vigila que la base de datos central responda consultas (pg_up == 1)."
           summary: "Base de datos PostgreSQL inaccesible"
           description: "postgres-exporter reporta pg_up == 0 por más de 30 segundos."
           action: "Revisa `docker compose logs --tail=50 postgres` y espacio en disco en app (`df -h`); reinicia solo si el proceso se detuvo."
@@ -30,6 +34,8 @@ groups:
           severity: critical
           category: PLATAFORMA
         annotations:
+          idle_summary: "Memoria libre en servidor app (> 10%)"
+          idle_description: "Vigila la RAM disponible de la VM app (10.20.11.176); alerta si baja del 10%."
           summary: "RAM libre en servidor app por debajo de 10%"
           description: "El servidor central app (10.20.11.176) tiene menos del 10% de memoria disponible."
           action: "Verifica en Resumen y Gráficas -> Top Contenedores en app cuál consume más RAM y reinicia el servicio saturado."
@@ -41,6 +47,8 @@ groups:
           severity: warning
           category: PLATAFORMA
         annotations:
+          idle_summary: "Uso de disco raíz en servidor app (< 85%)"
+          idle_description: "Vigila el almacenamiento / de la VM app (10.20.11.176); alerta si supera el 85%."
           summary: "Disco raíz de app supera el 85% de uso"
           description: "El almacenamiento principal de la VM app está por encima del 85%."
           action: "Ejecuta `docker system df` en app y libera espacio con `docker image prune -f` y `docker builder prune -f`."
@@ -54,7 +62,9 @@ groups:
           severity: critical
           category: INFRA
         annotations:
-          summary: "Nodo físico {{ $labels.host_id }} ({{ $labels.ip }} · {{ $labels.cluster }}) sin respuesta SSH"
+          idle_summary: "Conectividad SSH de nodos físicos y headnode"
+          idle_description: "Vigila por SSH (vía gateway) que todos los hosts Linux y OpenStack estén en línea."
+          summary: "Nodo físico {{ $labels.host_id }} ({{ $labels.ip }} · {{ $labels.zona }}) sin respuesta SSH"
           description: "infra-exporter no logra conectarse por el gateway al nodo {{ $labels.ip }} en zona {{ $labels.zona }}."
           action: "Prueba conexión SSH al puerto del nodo en 10.20.11.250; si falta su huella agrégala en `Adaptadores/keys/known_hosts`, o marca el nodo DOWN si está apagado."
 
@@ -65,6 +75,8 @@ groups:
           severity: warning
           category: INFRA
         annotations:
+          idle_summary: "Uso de disco en servidores físicos (< 85%)"
+          idle_description: "Vigila el disco raíz de cada nodo físico Linux/OpenStack; alerta si supera el 85%."
           summary: "Disco alto en nodo {{ $labels.host_id }} ({{ $labels.ip }})"
           description: "El disco raíz de {{ $labels.ip }} ({{ $labels.zona }}) supera el 85%."
           action: "Ingresa por SSH al nodo y limpia imágenes o discos huérfanos en `/home/ubuntu/storage` o `/var/lib/nova/instances`."
@@ -76,6 +88,8 @@ groups:
           severity: critical
           category: INFRA
         annotations:
+          idle_summary: "APIs de OpenStack en headnode (Keystone, Nova, Neutron, Glance, Horizon)"
+          idle_description: "Vigila los puertos de servicio en headnode (192.168.202.1) vía SSH."
           summary: "API OpenStack {{ $labels.service }} caída en headnode"
           description: "El puerto local de {{ $labels.service }} en headnode no responde."
           action: "Entra al HeadNode (`ssh ubuntu@10.20.11.250 -p 5821`) y reinicia el daemon afectado (`apache2`, `nova-api`, `neutron-server` o `glance-api`)."
@@ -89,6 +103,8 @@ groups:
           severity: warning
           category: CAPACIDAD
         annotations:
+          idle_summary: "RAM reservada por zona (< 85%)"
+          idle_description: "Vigila que ninguna zona de disponibilidad (linx-1, linx-2, openst-1) supere el 85% de RAM reservada."
           summary: "Zona {{ $labels.zona }} ({{ $labels.cluster }}) supera 85% de RAM reservada"
           description: "La capacidad reservada en RAM de {{ $labels.zona }} superó el umbral del 85%."
           action: "Revisa en Slices qué despliegues llevan tiempo en ejecución sin uso y coordina su destrucción o ajusta nodos disponibles."
@@ -100,6 +116,8 @@ groups:
           severity: warning
           category: CAPACIDAD
         annotations:
+          idle_summary: "Pool de IPs públicas 10.60.5.0/24 (< 220 en uso)"
+          idle_description: "Vigila el consumo de IPs públicas asignadas frente al límite de ~253 direcciones."
           summary: "Pool de IPs públicas 10.60.5.0/24 sobre 87% de uso"
           description: "Hay {{ $value }} IPs públicas asignadas de un máximo aproximado de 253."
           action: "Destruye slices antiguos con acceso público para liberar IPs antes de alcanzar el límite del rango."
@@ -113,6 +131,8 @@ groups:
           severity: critical
           category: DESPLIEGUE
         annotations:
+          idle_summary: "Despliegues FAILED en los últimos 10 min"
+          idle_description: "Vigila que ningún flujo termine en FAILED dejando un slice en estado INCONSISTENT."
           summary: "{{ $value }} despliegue(s) en estado FAILED en los últimos 10 min"
           description: "Un flujo falló sin compensación completa y dejó la versión del slice como INCONSISTENT."
           action: "Abre Despliegues en Tiempo Real -> Detalle para revisar la actividad fallida en Temporal y limpiar o destruir el slice afectado."
@@ -124,6 +144,8 @@ groups:
           severity: warning
           category: DESPLIEGUE
         annotations:
+          idle_summary: "Despliegues COMPENSATED en los últimos 10 min"
+          idle_description: "Vigila despliegues recientes que fallaron y ejecutaron rollback automático en Temporal."
           summary: "{{ $value }} despliegue(s) revertido(s) (COMPENSATED) recientemente"
           description: "El despliegue falló en infraestructura y Temporal ejecutó rollback automático en los últimos 10 min."
           action: "Revisa el motivo en Despliegues en Tiempo Real -> Detalle (ej. `SUBNET_MISSING`, `BASE_MISSING` o SSH) antes de que el usuario reintente."
@@ -135,6 +157,8 @@ groups:
           severity: warning
           category: DESPLIEGUE
         annotations:
+          idle_summary: "Despliegues en IN_PROGRESS (> 5 min)"
+          idle_description: "Vigila que ningún workflow permanezca ejecutándose más de 5 minutos sin finalizar."
           summary: "{{ $value }} despliegue(s) en IN_PROGRESS por más de 5 minutos"
           description: "Un workflow supera la duración normal esperada de ejecución."
           action: "Inspecciona en Despliegues en Tiempo Real -> Detalle qué actividad Temporal está pendiente y reinicia el worker bloqueado si hace falta."
@@ -146,6 +170,8 @@ groups:
           severity: warning
           category: DESPLIEGUE
         annotations:
+          idle_summary: "Solicitudes pendientes de aprobación (> 15 min)"
+          idle_description: "Vigila solicitudes de consumidores básicos en espera de validación por más de 15 min."
           summary: "{{ $value }} solicitud(es) pendiente(s) de aprobación por más de 15 min"
           description: "Consumidor(es) de nivel básico esperan validación del operador."
           action: "Coordina con el operador o revisa la pestaña Aprobaciones para aprobar o rechazar la solicitud."
@@ -159,6 +185,8 @@ groups:
           severity: warning
           category: USUARIOS
         annotations:
+          idle_summary: "Cuentas de usuario en estado BLOCKED"
+          idle_description: "Vigila si existen cuentas bloqueadas que impidan operar slices o iniciar sesión."
           summary: "{{ $value }} cuenta(s) de usuario en estado BLOCKED"
           description: "Existen usuarios bloqueados que no pueden iniciar sesión ni operar slices."
           action: "Verifica en Usuarios si el bloqueo fue administrativo o por incidencias y cámbialo a ACTIVE si corresponde."
@@ -170,6 +198,8 @@ groups:
           severity: warning
           category: USUARIOS
         annotations:
+          idle_summary: "Consumo de cuota por usuario (< 90%)"
+          idle_description: "Vigila si algún consumidor supera el 90% de su cuota asignada en vCPU, RAM o disco."
           summary: "Consumidor {{ $labels.codigo }} ({{ $labels.nivel }}) al {{ $value }}% de su cuota en {{ $labels.recurso }}"
           description: "El usuario está cerca de agotar su límite de {{ $labels.recurso }}."
           action: "Revisa en Usuarios -> Cuota sus recursos actuales; si requiere más capacidad, asigna un override o evalúa limpieza de slices."

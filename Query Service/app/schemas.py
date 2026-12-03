@@ -233,6 +233,7 @@ class AlertRuleItem(BaseModel):
     description: str
     action: Optional[str] = None
     active_at: Optional[str] = None
+    last_evaluation: Optional[str] = None
 
 
 class MonitoringOverview(BaseModel):

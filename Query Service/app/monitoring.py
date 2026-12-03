@@ -373,22 +373,38 @@ async def fetch_prometheus_snapshot() -> Dict[str, Any]:
                 state = rule.get("state", "inactive")
                 labels = rule.get("labels", {})
                 ann = rule.get("annotations", {})
-                active_at = None
+                last_eval = rule.get("lastEvaluation")
                 if active_alerts:
-                    ann = active_alerts[0].get("annotations", ann)
-                    active_at = active_alerts[0].get("activeAt")
-                alerts.append(
-                    AlertRuleItem(
-                        name=rule.get("name", ""),
-                        category=labels.get("category", "GENERAL"),
-                        severity=labels.get("severity", "warning"),
-                        state=state,
-                        summary=_clean_template(ann.get("summary", "")),
-                        description=_clean_template(ann.get("description", "")),
-                        action=_clean_template(ann.get("action", "")) or None,
-                        active_at=active_at,
+                    for active in active_alerts:
+                        a_ann = active.get("annotations", ann)
+                        a_state = active.get("state", state)
+                        alerts.append(
+                            AlertRuleItem(
+                                name=rule.get("name", ""),
+                                category=labels.get("category", "GENERAL"),
+                                severity=labels.get("severity", "warning"),
+                                state=a_state,
+                                summary=_clean_template(a_ann.get("summary", "")),
+                                description=_clean_template(a_ann.get("description", "")),
+                                action=_clean_template(a_ann.get("action", "")) or None,
+                                active_at=active.get("activeAt"),
+                                last_evaluation=last_eval,
+                            )
+                        )
+                else:
+                    alerts.append(
+                        AlertRuleItem(
+                            name=rule.get("name", ""),
+                            category=labels.get("category", "GENERAL"),
+                            severity=labels.get("severity", "warning"),
+                            state=state,
+                            summary=ann.get("idle_summary") or _clean_template(ann.get("summary", "")),
+                            description=ann.get("idle_description") or _clean_template(ann.get("description", "")),
+                            action=_clean_template(ann.get("action", "")) or None,
+                            active_at=None,
+                            last_evaluation=last_eval,
+                        )
                     )
-                )
 
     app_host: Optional[Dict[str, float]] = None
     if q_app_cpu or q_app_ram or q_app_disk:

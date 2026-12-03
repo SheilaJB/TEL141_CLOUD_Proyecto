@@ -251,7 +251,41 @@ def _run_netplan(address: str, vm_name: str, operation: str) -> None:
     _guest_exec(address, vm_name, "/usr/sbin/netplan", [operation])
 
 
+def _tap_cookie(tap: str) -> str:
+    return "0x" + hashlib.sha256(tap.encode("utf-8")).hexdigest()[:12]
+
+
+def _apply_public_security(ip: str, tap: str, mac: str) -> None:
+    """Reglas OpenFlow en br-provider para puertos públicos: permite ARP, ICMP, SSH (22) y respuestas."""
+    clean_mac = mac.strip().lower()
+    if not clean_mac:
+        return
+    cookie = _tap_cookie(tap)
+    remove_public_security(ip, tap)
+    flows = [
+        f"cookie={cookie},priority=200,arp,dl_dst={clean_mac},actions=normal",
+        f"cookie={cookie},priority=200,icmp,dl_dst={clean_mac},actions=normal",
+        f"cookie={cookie},priority=200,tcp,dl_dst={clean_mac},tp_dst=22,actions=normal",
+        f"cookie={cookie},priority=190,tcp,dl_dst={clean_mac},tcp_flags=+ack,actions=normal",
+        f"cookie={cookie},priority=190,udp,dl_dst={clean_mac},tp_src=53,actions=normal",
+        f"cookie={cookie},priority=100,ip,dl_dst={clean_mac},actions=drop",
+    ]
+    for flow in flows:
+        host.run(ip, ["ovs-ofctl", "add-flow", PROVIDER_BRIDGE, flow])
+
+
+def remove_public_security(ip: str, tap: str) -> None:
+    """Elimina flujos OpenFlow asociados a un tap público en br-provider."""
+    cookie = _tap_cookie(tap)
+    try:
+        host.run(ip, ["ovs-ofctl", "del-flows", PROVIDER_BRIDGE, f"cookie={cookie}/-1"])
+    except RuntimeError:
+        pass
+
+
 def _remove_tap(ip: str, bridge: str, tap: str) -> bool:
+    if bridge == PROVIDER_BRIDGE:
+        remove_public_security(ip, tap)
     existed = _link_exists_checked(ip, tap)
     host.run(ip, ["ovs-vsctl", "--if-exists", "del-port", bridge, tap])
     host.run(ip, ["ovs-vsctl", "--if-exists", "del-port", tap])
@@ -368,6 +402,8 @@ def attach_port(request: AdapterActionInput) -> dict:
         _ensure_provider(ip)
         bridge = PROVIDER_BRIDGE
         tag = str(_param(request, "public_vid") or config.PUBLIC_VID)
+        pub_mac = mac or str((_param(request, "network") or {}).get("mac") or "")
+        _apply_public_security(ip, tap, pub_mac)
     else:
         vlan = _param(request, "vlan_ctag")
         if vlan is None:

@@ -192,7 +192,8 @@ class NetworkAllocator:
         slice_id: int,
         next_nic_index: dict[UUID, int],
     ) -> list[PortAllocation]:
-        hosts = iter(list(self.public_base.hosts())[1:])
+        # Salta .1 (gateway) y .2 (puerto network:dhcp de OpenStack en external)
+        hosts = iter(list(self.public_base.hosts())[2:])
         result: list[PortAllocation] = []
         for node_id in link.node_ids:
             address = next((item for item in hosts if item not in used_ips), None)

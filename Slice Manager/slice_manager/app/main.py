@@ -12,6 +12,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from contracts.errors import ErrorCode, ErrorResponse
 from slice_manager.app.api.deployments import router as api_router
 from slice_manager.app.api.images import router as images_router
+from slice_manager.app.api.security import ensure_security_table, router as security_router
 from slice_manager.app.api.slices import router as slices_router
 from slice_manager.app.api.zones import router as zones_router
 from slice_manager.app.config import get_settings
@@ -50,6 +51,7 @@ async def recover_pending_workflows(application: FastAPI) -> None:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     pool = await create_pool(settings.database_url)
+    await ensure_security_table(pool)
     application.state.database_pool = pool
     application.state.temporal_workflow_client = TemporalWorkflowClient(settings)
     recovery_task = asyncio.create_task(recover_pending_workflows(application))
@@ -69,6 +71,7 @@ app.include_router(api_router, prefix="/api/v1")
 app.include_router(slices_router, prefix="/api/v1")
 app.include_router(zones_router, prefix="/api/v1")
 app.include_router(images_router, prefix="/api/v1")
+app.include_router(security_router, prefix="/api/v1")
 app.include_router(internal_router, prefix="/internal")
 app.include_router(internal_images_router, prefix="/internal")
 

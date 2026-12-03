@@ -251,7 +251,65 @@ def _run_netplan(address: str, vm_name: str, operation: str) -> None:
     _guest_exec(address, vm_name, "/usr/sbin/netplan", [operation])
 
 
+_DEFAULT_SECURITY_RULES = [
+    {"direction": "ingress", "protocol": "tcp", "port_min": 22, "port_max": 22, "remote_cidr": "0.0.0.0/0"},
+    {"direction": "ingress", "protocol": "icmp", "port_min": None, "port_max": None, "remote_cidr": "0.0.0.0/0"},
+]
+
+
+def _tap_cookie(tap: str) -> str:
+    return "0x" + hashlib.sha256(tap.encode("utf-8")).hexdigest()[:12]
+
+
+def _rule_flows(clean_mac: str, cookie: str, raw_rules) -> list[str]:
+    rules = raw_rules if isinstance(raw_rules, list) else _DEFAULT_SECURITY_RULES
+    flows = [f"cookie={cookie},priority=200,arp,dl_dst={clean_mac},actions=normal"]
+    for rule in rules:
+        if rule.get("direction", "ingress") != "ingress":
+            continue
+        proto = str(rule.get("protocol") or "").lower()
+        cidr = str(rule.get("remote_cidr") or "0.0.0.0/0").strip()
+        src_match = f",nw_src={cidr}" if cidr and cidr != "0.0.0.0/0" else ""
+        if proto == "icmp":
+            flows.append(f"cookie={cookie},priority=200,icmp{src_match},dl_dst={clean_mac},actions=normal")
+        elif proto in {"tcp", "udp"} and rule.get("port_min") is not None:
+            pmin = int(rule["port_min"])
+            pmax = int(rule.get("port_max") or pmin)
+            for port_num in range(pmin, min(pmax, pmin + 16) + 1):
+                flows.append(
+                    f"cookie={cookie},priority=200,{proto}{src_match},dl_dst={clean_mac},tp_dst={port_num},actions=normal"
+                )
+    flows.extend([
+        f"cookie={cookie},priority=190,tcp,dl_dst={clean_mac},tcp_flags=+ack,actions=normal",
+        f"cookie={cookie},priority=190,udp,dl_dst={clean_mac},tp_src=53,actions=normal",
+        f"cookie={cookie},priority=100,ip,dl_dst={clean_mac},actions=drop",
+    ])
+    return flows
+
+
+def _apply_public_security(ip: str, tap: str, mac: str, raw_rules=None) -> None:
+    """Reglas OpenFlow en br-provider para puertos públicos usando política configurada por Admin."""
+    clean_mac = mac.strip().lower()
+    if not clean_mac:
+        return
+    cookie = _tap_cookie(tap)
+    remove_public_security(ip, tap)
+    for flow in _rule_flows(clean_mac, cookie, raw_rules):
+        host.run(ip, ["ovs-ofctl", "add-flow", PROVIDER_BRIDGE, flow])
+
+
+def remove_public_security(ip: str, tap: str) -> None:
+    """Elimina flujos OpenFlow asociados a un tap público en br-provider."""
+    cookie = _tap_cookie(tap)
+    try:
+        host.run(ip, ["ovs-ofctl", "del-flows", PROVIDER_BRIDGE, f"cookie={cookie}/-1"])
+    except RuntimeError:
+        pass
+
+
 def _remove_tap(ip: str, bridge: str, tap: str) -> bool:
+    if bridge == PROVIDER_BRIDGE:
+        remove_public_security(ip, tap)
     existed = _link_exists_checked(ip, tap)
     host.run(ip, ["ovs-vsctl", "--if-exists", "del-port", bridge, tap])
     host.run(ip, ["ovs-vsctl", "--if-exists", "del-port", tap])
@@ -368,6 +426,8 @@ def attach_port(request: AdapterActionInput) -> dict:
         _ensure_provider(ip)
         bridge = PROVIDER_BRIDGE
         tag = str(_param(request, "public_vid") or config.PUBLIC_VID)
+        pub_mac = mac or str((_param(request, "network") or {}).get("mac") or "")
+        _apply_public_security(ip, tap, pub_mac, _param(request, "security_rules"))
     else:
         vlan = _param(request, "vlan_ctag")
         if vlan is None:

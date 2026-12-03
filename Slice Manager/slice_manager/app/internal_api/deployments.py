@@ -1,6 +1,7 @@
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from contracts.registry import (
@@ -15,7 +16,8 @@ from contracts.registry import (
     StartDeployment,
 )
 from contracts.servers import ServerHost
-from slice_manager.app.api.dependencies import get_slice_service, require_internal_service
+from slice_manager.app.api.dependencies import get_pool, get_slice_service, require_internal_service
+from slice_manager.app.api.security import list_active_security_rules
 from slice_manager.app.domain.slice_service import SliceService
 
 router = APIRouter(dependencies=[Depends(require_internal_service)])
@@ -122,3 +124,10 @@ async def finish_deployment(
     service: Annotated[SliceService, Depends(get_slice_service)],
 ) -> None:
     await service.finish_deployment(deployment_id, body)
+
+
+@router.get("/security-rules")
+async def get_active_security_rules(
+    pool: Annotated[asyncpg.Pool, Depends(get_pool)],
+) -> list[dict[str, Any]]:
+    return await list_active_security_rules(pool)

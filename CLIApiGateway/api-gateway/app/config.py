@@ -87,6 +87,10 @@ def get_route_policy(path: str, method: str) -> Optional[RoutePolicy]:
     if path == "/slices/images" or path.startswith("/slices/images/"):
         return ADMIN
 
+    # Reglas de seguridad globales (solo Admin) en Slice Manager
+    if path == "/slices/security-rules" or path.startswith("/slices/security-rules/"):
+        return ADMIN
+
     # Slices - Aprobación de despliegues (AUTHENTICATION.rst / SLICE_API.rst)
     if method == "POST" and "/deployments/" in path and path.endswith("/approve"):
         return OPERATORS_AND_ADMINS

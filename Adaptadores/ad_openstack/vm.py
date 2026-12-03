@@ -305,6 +305,9 @@ def _cleanup_slice_network(project_id: str) -> bool:
             client.delete("network", f"/ports/{port['id']}")
     for network in client.get("network", "/networks", params={"project_id": project_id})["networks"]:
         client.delete("network", f"/networks/{network['id']}")
+    for sg in client.get("network", "/security-groups", params={"project_id": project_id})["security_groups"]:
+        if sg.get("name") != "default":
+            client.delete("network", f"/security-groups/{sg['id']}")
     client.delete("identity", f"/projects/{project_id}")
     client.forget_token(project_id)
     return True

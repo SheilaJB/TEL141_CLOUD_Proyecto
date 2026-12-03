@@ -59,6 +59,36 @@ function toast(message, type = "") {
     setTimeout(() => el.remove(), type === "err" ? 7000 : 4000);
 }
 
+async function copy(text, okMsg = "Copiado") {
+    const val = String(text ?? "");
+    let copied = false;
+    if (navigator.clipboard && window.isSecureContext) {
+        try {
+            await navigator.clipboard.writeText(val);
+            copied = true;
+        } catch {
+            copied = false;
+        }
+    }
+    if (!copied) {
+        const ta = document.createElement("textarea");
+        ta.value = val;
+        ta.setAttribute("readonly", "");
+        ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+            copied = document.execCommand("copy");
+        } catch {
+            copied = false;
+        }
+        ta.remove();
+    }
+    toast(copied ? okMsg : "No se pudo copiar automáticamente; selecciona el texto y usa Ctrl+C", copied ? "ok" : "err");
+    return copied;
+}
+
 function errorText(err) {
     const d = err && err.data;
     if (d) {
@@ -1008,7 +1038,7 @@ async function viewSlice(main, sliceId) {
             <div class="card ${out ? "" : "hidden"}" id="slice-out-card"><div class="card-head"><h3>Resultado</h3><button class="btn small" id="close-out">Cerrar</button></div><div id="slice-out">${out}</div></div>`;
         $("#back").onclick = () => go(S.cache.sliceBack || (isDraft ? "drafts" : "slices"));
         $$("[data-console-node]", main).forEach(b => b.onclick = () => {
-            const node = nodes.find(x => x.id === b.dataset.consoleNode);
+            const node = nodes.find(x => String(x.id) === String(b.dataset.consoleNode));
             if (!node) return;
             const gw = node.gateway_ip || "10.20.11.250";
             const imgLow = (node.imagen_nombre || "").toLowerCase();
@@ -1022,16 +1052,15 @@ async function viewSlice(main, sliceId) {
                 <dt>IP(s)</dt><dd>${nodeIps}</dd>
                 ${credsRow}
             </dl>`;
-            if (node.cluster_nombre === "openstack") {
+            const isOpenStack = (node.cluster_nombre || "").toLowerCase() === "openstack";
+            if (isOpenStack) {
                 const sshCmd = `ssh -NL 56080:127.0.0.1:6080 ubuntu@${gw} -p 5821`;
-                const novncBase = `http://localhost:56080/vnc_auto.html`;
                 body += `<div class="card" style="margin-bottom:0">
                     <p style="margin-bottom:6px"><strong>1. Abre el túnel SSH hacia noVNC (puerto 6080):</strong></p>
                     <pre id="console-cmd" style="margin-bottom:8px;white-space:pre-wrap;word-break:break-all">${esc(sshCmd)}</pre>
                     <div class="actions" style="margin-bottom:10px"><button class="btn small" type="button" id="copy-console-cmd">Copiar comando</button></div>
-                    <p style="margin-bottom:4px"><strong>2. Ruta base de consola noVNC:</strong></p>
-                    <pre style="margin-bottom:6px;white-space:pre-wrap;word-break:break-all">${esc(`${novncBase}?path=%3Ftoken%3D<TOKEN>`)}</pre>
-                    <p class="muted" style="font-size:12px">Obtén el token de la instancia en el nodo controlador o conéctate por SSH si la VM tiene IP pública asignada.</p>
+                    <p style="margin-bottom:4px"><strong>2. Consola noVNC (token desde Nova):</strong></p>
+                    <div id="os-novnc-box"><p class="muted">Obteniendo URL y token desde Nova...</p></div>
                 </div>`;
             } else {
                 const disp = Number(node.puerto_vnc);
@@ -1049,6 +1078,36 @@ async function viewSlice(main, sliceId) {
             }
             modal({ title: `Consola virtual · ${node.name}`, body, okText: "Cerrar", onOk: () => true });
             if ($("#copy-console-cmd")) $("#copy-console-cmd").onclick = () => copy($("#console-cmd").textContent, "Comando SSH copiado");
+            if (isOpenStack) {
+                const loadNoVnc = async () => {
+                    const box = $("#os-novnc-box");
+                    if (!box) return;
+                    box.innerHTML = `<p class="muted">Obteniendo URL y token desde Nova...</p>`;
+                    try {
+                        const res = await api("GET", `/slices/${sliceId}/nodes/${encodeURIComponent(node.id)}/console`);
+                        const cur = $("#os-novnc-box");
+                        if (!cur) return;
+                        const novncUrl = res?.url || "";
+                        const tokenNote = res?.token ? ` (token: <code>${esc(res.token)}</code>)` : "";
+                        cur.innerHTML = `
+                            <pre id="console-novnc-url" style="margin-bottom:8px;white-space:pre-wrap;word-break:break-all">${esc(novncUrl)}</pre>
+                            <div class="actions" style="margin-bottom:8px;flex-wrap:wrap">
+                                <button class="btn small" type="button" id="copy-novnc-url">Copiar URL</button>
+                                <a class="btn small primary" href="${esc(novncUrl)}" target="_blank" rel="noopener">Abrir consola noVNC ↗</a>
+                                <button class="btn small ghost" type="button" id="refresh-novnc">Renovar token</button>
+                            </div>
+                            <p class="muted" style="font-size:12px">Abre primero el túnel SSH del paso 1 y luego entra al enlace de arriba${tokenNote}.</p>`;
+                        $("#copy-novnc-url").onclick = () => copy(novncUrl, "URL noVNC copiada");
+                        $("#refresh-novnc").onclick = loadNoVnc;
+                    } catch (err) {
+                        const cur = $("#os-novnc-box");
+                        if (!cur) return;
+                        cur.innerHTML = `<p style="color:var(--red);margin-bottom:6px">${esc(errorText(err))}</p><button class="btn small" type="button" id="refresh-novnc">Reintentar</button>`;
+                        $("#refresh-novnc").onclick = loadNoVnc;
+                    }
+                };
+                loadNoVnc();
+            }
         });
         if (pendingApproval) bindApprovalActions(main, () => go(S.cache.sliceBack || "approvals"));
         $("#close-out").onclick = () => $("#slice-out-card").classList.add("hidden");

@@ -1,12 +1,25 @@
 import asyncio
+import os
+import uuid
+from datetime import timedelta
 
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import TemporalError, WorkflowAlreadyStartedError
 
-from contracts.queues import ORCHESTRATOR_QUEUE
+from contracts.queues import OPENSTACK_QUEUE, ORCHESTRATOR_QUEUE
 from slice_manager.app.config import Settings
 from slice_manager.app.domain.errors import WorkflowStartError
+
+
+def _failure_detail(exc: BaseException) -> str:
+    cur: BaseException | None = exc
+    for _ in range(4):
+        cause = getattr(cur, "cause", None)
+        if cause is None:
+            break
+        cur = cause
+    return str(cur) or str(exc)
 
 
 class TemporalWorkflowClient:
@@ -76,6 +89,28 @@ class TemporalWorkflowClient:
             )
         except (TemporalError, TimeoutError, OSError) as exc:
             raise WorkflowStartError("Temporal could not deliver approval") from exc
+
+    async def get_openstack_console(
+        self,
+        slice_id: int,
+        node_id: str,
+    ) -> dict[str, str]:
+        client = await self._get_client()
+        task_queue = os.getenv("OPENSTACK_ADAPTER_TEMPORAL_TASK_QUEUE", OPENSTACK_QUEUE)
+        try:
+            result = await asyncio.wait_for(
+                client.execute_workflow(
+                    "OpenStackConsoleWorkflow",
+                    args=[slice_id, node_id],
+                    id=f"os-console-{slice_id}-{node_id}-{uuid.uuid4().hex[:10]}",
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=30),
+                ),
+                timeout=32.0,
+            )
+            return dict(result or {})
+        except (TemporalError, TimeoutError, OSError) as exc:
+            raise WorkflowStartError(f"OpenStack console lookup failed: {_failure_detail(exc)}") from exc
 
     async def _get_client(self) -> Client:
         if self._client is not None:

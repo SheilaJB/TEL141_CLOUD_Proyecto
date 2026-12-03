@@ -125,38 +125,6 @@ def _port_network_id(project_id: str, request: AdapterActionInput) -> str:
     return network["id"]
 
 
-def _ensure_public_security_group(project_id: str, slice_id: int) -> str:
-    """Security Group idempotente para puertos públicos: permite SSH (22), ICMP y egress libre."""
-    sg_name = f"sg-slice-{slice_id}-public"
-    groups = client.get(
-        "network", "/security-groups",
-        params={"name": sg_name, "project_id": project_id},
-    )["security_groups"]
-    if groups:
-        sg_id = str(groups[0]["id"])
-    else:
-        created = client.post(
-            "network",
-            "/security-groups",
-            {"security_group": {
-                "name": sg_name,
-                "project_id": project_id,
-                "description": f"Reglas publicas slice {slice_id} (SSH + ICMP)",
-            }},
-            expected=(201,),
-        ).json()["security_group"]
-        sg_id = str(created["id"])
-
-    rules = [
-        {"direction": "ingress", "ethertype": "IPv4", "protocol": "tcp", "port_range_min": 22, "port_range_max": 22, "remote_ip_prefix": "0.0.0.0/0", "security_group_id": sg_id},
-        {"direction": "ingress", "ethertype": "IPv4", "protocol": "icmp", "remote_ip_prefix": "0.0.0.0/0", "security_group_id": sg_id},
-    ]
-    for rule in rules:
-        # Neutron devuelve 409 si la regla ya existía en reintentos.
-        client.post("network", "/security-group-rules", {"security_group_rule": rule}, expected=(201, 409))
-    return sg_id
-
-
 def _ensure_port(project_id: str, request: AdapterActionInput) -> tuple[dict, bool]:
     port_id = request.action.target.id
     existing = resources.find_port(project_id, port_id)
@@ -165,17 +133,14 @@ def _ensure_port(project_id: str, request: AdapterActionInput) -> tuple[dict, bo
     allocation = _param(request, "network")
     if not isinstance(allocation, dict):
         raise NonRetryableError("PORT_PARAMS_MISSING")
-    is_public = bool(_param(request, "publico"))
     network_id = _port_network_id(project_id, request)
-    port: dict = {
+    port = {
         "name": resources.port_name(port_id),
         "network_id": network_id,
         "project_id": project_id,
         "admin_state_up": True,
-        "port_security_enabled": is_public,
+        "port_security_enabled": False,
     }
-    if is_public:
-        port["security_groups"] = [_ensure_public_security_group(project_id, request.slice_id)]
     if allocation.get("mac"):
         port["mac_address"] = allocation["mac"]
     if allocation.get("ip"):

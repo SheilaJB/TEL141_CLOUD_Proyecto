@@ -2116,7 +2116,8 @@ async function viewCatalog(main) {
     const renderCatalog = (q = "") => {
         const s = q.trim().toLowerCase();
         const flv = !s ? flavors : flavors.filter(f => (f.name || "").toLowerCase().includes(s) || (f.descripcion || "").toLowerCase().includes(s));
-        const img = !s ? mergedImages : mergedImages.filter(i => (i.nombre || "").toLowerCase().includes(s) || (i.ruta_referencia || "").toLowerCase().includes(s));
+        const visibleImgs = mergedImages.filter(i => i.estado !== "DELETED");
+        const img = !s ? visibleImgs : visibleImgs.filter(i => (i.nombre || "").toLowerCase().includes(s) || (i.ruta_referencia || "").toLowerCase().includes(s));
         $("#cat-flavors").innerHTML = flv.length ? `<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>vCPU</th><th>RAM</th><th>Disco</th><th>Estado</th></tr></thead><tbody>
             ${flv.map(f => `<tr><td><strong>${esc(f.name)}</strong><div class="muted">${esc(f.descripcion || "")}</div></td><td>${f.vcpu}</td><td>${fmtMb(f.vram_mb)}</td><td>${fmtMb(f.vdisk_mb)}</td><td>${f.activo ? `<span class="badge b-green">ACTIVE</span>` : `<span class="badge b-gray">INACTIVE</span>`}</td></tr>`).join("")}
         </tbody></table></div>` : `<div class="empty">Sin coincidencias.</div>`;

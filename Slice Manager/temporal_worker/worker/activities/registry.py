@@ -59,7 +59,6 @@ class DeploymentActivities:
         vnc_displays: dict[str, int],
         runtime: SliceRuntime | None = None,
         public_gateway: str = "10.60.5.1",
-        security_rules: list[dict] | None = None,
     ) -> list[AdapterActionInput]:
         if placement.deployment_id != deployment_id or network.deployment_id != deployment_id:
             raise ValueError("decision results belong to a different deployment")
@@ -260,8 +259,6 @@ class DeploymentActivities:
                     )
                     params["publico"] = allocation.publico
                     params["public_vid"] = network.public_vid
-                    if allocation.publico and security_rules is not None:
-                        params["security_rules"] = security_rules
                     if params.get("guest") == "live":
                         node_id = action.target.node_id
                         if node_id not in runtime_cloud_init:
@@ -437,9 +434,6 @@ class DeploymentActivities:
                 network.slice_id,
                 sorted(missing, key=str),
             )
-        security_rules = None
-        if any(port.publico for port in network.ports):
-            security_rules = await self._slice_manager.get_security_rules()
         return self._build_adapter_actions(
             deployment_id,
             plan,
@@ -449,7 +443,6 @@ class DeploymentActivities:
             vnc_displays,
             runtime=runtime,
             public_gateway=self._public_gateway,
-            security_rules=security_rules,
         )
 
     @activity.defn(name=ACTIVITY_CREATE_INVENTORY)

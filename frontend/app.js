@@ -1955,15 +1955,13 @@ async function viewUsers(main) {
 
 async function viewCatalog(main) {
     if (S.rol !== "admin") return go("home");
-    const [zones, flavors, images, servers, adminImgMeta, secRes] = await Promise.all([
+    const [zones, flavors, images, servers, adminImgMeta] = await Promise.all([
         get("/cruds/zones"),
         get("/cruds/flavors?active_only=false"),
         get("/cruds/images?active_only=false"),
         get("/cruds/servers").catch(() => []),
         get("/slices/images").catch(() => null),
-        get("/slices/security-rules").catch(() => ({ rules: [] })),
     ]);
-    const securityRules = (secRes && secRes.rules) || [];
     const activeNodesByImg = Object.fromEntries(
         ((adminImgMeta && adminImgMeta.images) || []).map(i => [i.id, i.active_nodes || 0])
     );
@@ -2018,16 +2016,6 @@ async function viewCatalog(main) {
                 </div>
                 <div id="cat-images"></div>
             </div>
-        </div>
-        <div class="card">
-            <div class="card-head" style="flex-wrap:wrap;gap:8px">
-                <div>
-                    <h3>Reglas de seguridad (Puertos públicos)</h3>
-                    <p class="muted" style="font-size:12px">Se aplican automáticamente a VMs con acceso público en Linux (OVS) y OpenStack (Neutron SG). Los enlaces privados operan en Capa 2 libre.</p>
-                </div>
-                <button class="btn small primary" id="new-sec-rule">+ Nueva regla</button>
-            </div>
-            <div id="cat-sec-rules"></div>
         </div>`;
 
     const openZoneModal = (z = null) => {
@@ -2314,103 +2302,6 @@ async function viewCatalog(main) {
         $("#img-platform").onchange = () => {
             const p = $("#img-platform").value;
             $("#img-linux-box").classList.toggle("hidden", p === "openstack");
-        };
-    };
-
-    const fmtPort = r => r.protocol === "icmp"
-        ? "Todos (ICMP)"
-        : (r.port_min === r.port_max ? `${r.port_min}` : `${r.port_min}-${r.port_max}`);
-    const renderSecurityRules = () => {
-        $("#cat-sec-rules").innerHTML = securityRules.length ? `<div class="table-wrap"><table><thead><tr>
-            <th>Regla</th><th>Dirección</th><th>Protocolo</th><th>Puerto(s)</th><th>CIDR origen</th><th>Estado</th><th></th>
-        </tr></thead><tbody>${securityRules.map(r => `<tr>
-            <td><strong>${esc(r.nombre)}</strong></td>
-            <td><span class="badge b-gray">${esc(r.direction)}</span></td>
-            <td><code>${esc(r.protocol.toUpperCase())}</code></td>
-            <td>${esc(fmtPort(r))}</td>
-            <td><code>${esc(r.remote_cidr)}</code></td>
-            <td>${r.enabled ? `<span class="badge b-green">ACTIVA</span>` : `<span class="badge b-gray">INACTIVA</span>`}</td>
-            <td><div class="actions">
-                <button class="btn small" data-toggle-sec="${r.id}">${r.enabled ? "Desactivar" : "Activar"}</button>
-                <button class="btn small danger" data-del-sec="${r.id}">Eliminar</button>
-            </div></td>
-        </tr>`).join("")}</tbody></table></div>` : `<div class="empty">No hay reglas configuradas (se aplicará SSH 22 + ICMP por defecto).</div>`;
-        $$("[data-toggle-sec]", $("#cat-sec-rules")).forEach(b => b.onclick = async () => {
-            const r = securityRules.find(x => x.id === Number(b.dataset.toggleSec));
-            if (!r) return;
-            await api("PATCH", `/slices/security-rules/${r.id}`, { enabled: !r.enabled });
-            toast(`Regla '${r.nombre}' ${!r.enabled ? "activada" : "desactivada"}.`, "ok");
-            go("catalog");
-        });
-        $$("[data-del-sec]", $("#cat-sec-rules")).forEach(b => b.onclick = () => {
-            const r = securityRules.find(x => x.id === Number(b.dataset.delSec));
-            if (!r) return;
-            confirmModal(
-                `Eliminar regla · ${r.nombre}`,
-                `¿Eliminar la regla '${r.nombre}' (${r.protocol.toUpperCase()} ${fmtPort(r)})? Los nuevos despliegues públicos dejarán de permitir este tráfico.`,
-                "Eliminar",
-                "danger",
-                async () => {
-                    await api("DELETE", `/slices/security-rules/${r.id}`);
-                    toast(`Regla '${r.nombre}' eliminada.`, "ok");
-                    go("catalog");
-                }
-            );
-        });
-    };
-    renderSecurityRules();
-
-    $("#new-sec-rule").onclick = () => {
-        modal({
-            title: "Nueva regla de seguridad (Puertos públicos)",
-            wide: true,
-            body: `
-                <div class="grid form-3">
-                    <label>Nombre<input id="sec-nombre" placeholder="ej. HTTPS Web" maxlength="80"></label>
-                    <label>Dirección<select id="sec-dir">
-                        <option value="ingress">ingress (Entrada)</option>
-                        <option value="egress">egress (Salida)</option>
-                    </select></label>
-                    <label>Protocolo<select id="sec-proto">
-                        <option value="tcp">TCP</option>
-                        <option value="udp">UDP</option>
-                        <option value="icmp">ICMP</option>
-                    </select></label>
-                </div>
-                <div class="grid form-3" style="margin-top:8px">
-                    <label>Puerto inicio<input id="sec-pmin" type="number" min="1" max="65535" value="443"></label>
-                    <label>Puerto fin<input id="sec-pmax" type="number" min="1" max="65535" placeholder="Igual al inicio"></label>
-                    <label>CIDR origen<input id="sec-cidr" value="0.0.0.0/0" placeholder="0.0.0.0/0"></label>
-                </div>
-                <label class="check" style="margin-top:10px"><input type="checkbox" id="sec-enabled" checked> Activa para nuevos despliegues</label>`,
-            okText: "Crear regla",
-            onOk: async () => {
-                const nombre = $("#sec-nombre").value.trim();
-                const direction = $("#sec-dir").value;
-                const protocol = $("#sec-proto").value;
-                const remote_cidr = $("#sec-cidr").value.trim() || "0.0.0.0/0";
-                const enabled = $("#sec-enabled").checked;
-                if (nombre.length < 2) return toast("Ingresa un nombre válido.", "err"), false;
-                let port_min = null, port_max = null;
-                if (protocol !== "icmp") {
-                    const pmin = Number($("#sec-pmin").value);
-                    const pmaxRaw = $("#sec-pmax").value.trim();
-                    const pmax = pmaxRaw ? Number(pmaxRaw) : pmin;
-                    if (!pmin || pmin < 1 || pmin > 65535 || pmax < pmin || pmax > 65535) {
-                        return toast("Rango de puertos inválido (1..65535).", "err"), false;
-                    }
-                    port_min = pmin;
-                    port_max = pmax;
-                }
-                await post("/slices/security-rules", { nombre, direction, protocol, port_min, port_max, remote_cidr, enabled });
-                toast(`Regla '${nombre}' creada.`, "ok");
-                go("catalog");
-            },
-        });
-        $("#sec-proto").onchange = () => {
-            const isIcmp = $("#sec-proto").value === "icmp";
-            $("#sec-pmin").disabled = isIcmp;
-            $("#sec-pmax").disabled = isIcmp;
         };
     };
 }

@@ -38,10 +38,6 @@ class SliceManagerClient:
         )
         return DeploymentContext.model_validate(response)
 
-    async def get_security_rules(self) -> list[dict[str, Any]]:
-        response = await self._request("GET", "/internal/security-rules")
-        return list(response) if isinstance(response, list) else []
-
     async def create_inventory(self, deployment_id: int) -> None:
         await self._request("POST", f"/internal/deployments/{deployment_id}/inventory")
 

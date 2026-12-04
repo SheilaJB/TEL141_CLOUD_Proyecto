@@ -4,7 +4,6 @@ from contracts.adapter import AdapterActionInput
 
 from . import config, host, libvirt_vm
 from .errors import NonRetryableError
-from .network import remove_public_security
 
 
 def _stop_vm(address: str, vm_name: str) -> None:
@@ -31,7 +30,6 @@ def destroy_slice_host(request: AdapterActionInput) -> dict:
             host.run(address, ["rm", "-f", path])
         destroyed_vms.append(vm_id)
     for tap in params.get("tap_names", []):
-        remove_public_security(address, str(tap))
         host.run(address, ["ovs-vsctl", "--if-exists", "del-port", str(tap)])
         try:
             host.run(address, ["ip", "link", "del", str(tap)])

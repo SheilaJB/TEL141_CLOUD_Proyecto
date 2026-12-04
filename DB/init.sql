@@ -437,25 +437,3 @@ CREATE TABLE slices.solicitud_aprobacion (
     fecha_sol           TIMESTAMP NOT NULL DEFAULT now(),
     motivo              TEXT
 );
-
--- slices — reglas de seguridad globales (puertos públicos, gestionadas por Admin)
-CREATE TABLE slices.security_rule (
-    id              SERIAL PRIMARY KEY,
-    nombre          TEXT NOT NULL,
-    direction       TEXT NOT NULL DEFAULT 'ingress' CHECK (direction IN ('ingress', 'egress')),
-    protocol        TEXT NOT NULL CHECK (protocol IN ('tcp', 'udp', 'icmp')),
-    port_min        INTEGER CHECK (port_min BETWEEN 1 AND 65535),
-    port_max        INTEGER CHECK (port_max BETWEEN 1 AND 65535),
-    remote_cidr     CIDR NOT NULL DEFAULT '0.0.0.0/0',
-    enabled         BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT chk_security_rule_ports CHECK (
-        (protocol = 'icmp' AND port_min IS NULL AND port_max IS NULL)
-        OR (protocol IN ('tcp', 'udp') AND port_min IS NOT NULL AND port_max IS NOT NULL AND port_max >= port_min)
-    )
-);
-
-INSERT INTO slices.security_rule (nombre, direction, protocol, port_min, port_max, remote_cidr, enabled) VALUES
-    ('SSH acceso remoto', 'ingress', 'tcp', 22, 22, '0.0.0.0/0', TRUE),
-    ('ICMP diagnóstico', 'ingress', 'icmp', NULL, NULL, '0.0.0.0/0', TRUE),
-    ('HTTP web', 'ingress', 'tcp', 80, 80, '0.0.0.0/0', FALSE);

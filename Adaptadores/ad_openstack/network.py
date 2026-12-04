@@ -125,62 +125,6 @@ def _port_network_id(project_id: str, request: AdapterActionInput) -> str:
     return network["id"]
 
 
-_DEFAULT_SECURITY_RULES = [
-    {"direction": "ingress", "protocol": "tcp", "port_min": 22, "port_max": 22, "remote_cidr": "0.0.0.0/0"},
-    {"direction": "ingress", "protocol": "icmp", "port_min": None, "port_max": None, "remote_cidr": "0.0.0.0/0"},
-]
-
-
-def _normalize_security_rules(raw_rules) -> list[dict]:
-    if not isinstance(raw_rules, list):
-        return _DEFAULT_SECURITY_RULES
-    return raw_rules
-
-
-def _ensure_public_security_group(project_id: str, slice_id: int, raw_rules) -> str:
-    """Security Group idempotente para puertos públicos usando reglas configuradas por Admin."""
-    sg_name = f"sg-slice-{slice_id}-public"
-    groups = client.get(
-        "network", "/security-groups",
-        params={"name": sg_name, "project_id": project_id},
-    )["security_groups"]
-    if groups:
-        sg_id = str(groups[0]["id"])
-    else:
-        created = client.post(
-            "network",
-            "/security-groups",
-            {"security_group": {
-                "name": sg_name,
-                "project_id": project_id,
-                "description": f"Reglas publicas slice {slice_id}",
-            }},
-            expected=(201,),
-        ).json()["security_group"]
-        sg_id = str(created["id"])
-
-    for rule in _normalize_security_rules(raw_rules):
-        proto = str(rule.get("protocol") or "").lower()
-        if proto not in {"tcp", "udp", "icmp"}:
-            continue
-        direction = "egress" if rule.get("direction") == "egress" else "ingress"
-        payload = {
-            "direction": direction,
-            "ethertype": "IPv4",
-            "protocol": proto,
-            "remote_ip_prefix": str(rule.get("remote_cidr") or "0.0.0.0/0"),
-            "security_group_id": sg_id,
-        }
-        if proto != "icmp" and rule.get("port_min") is not None:
-            pmin = int(rule["port_min"])
-            pmax = int(rule.get("port_max") or pmin)
-            payload["port_range_min"] = pmin
-            payload["port_range_max"] = pmax
-        # Neutron devuelve 409 si la regla ya existía (ej. reintentos o egress default).
-        client.post("network", "/security-group-rules", {"security_group_rule": payload}, expected=(201, 409))
-    return sg_id
-
-
 def _ensure_port(project_id: str, request: AdapterActionInput) -> tuple[dict, bool]:
     port_id = request.action.target.id
     existing = resources.find_port(project_id, port_id)
@@ -189,19 +133,14 @@ def _ensure_port(project_id: str, request: AdapterActionInput) -> tuple[dict, bo
     allocation = _param(request, "network")
     if not isinstance(allocation, dict):
         raise NonRetryableError("PORT_PARAMS_MISSING")
-    is_public = bool(_param(request, "publico"))
     network_id = _port_network_id(project_id, request)
-    port: dict = {
+    port = {
         "name": resources.port_name(port_id),
         "network_id": network_id,
         "project_id": project_id,
         "admin_state_up": True,
-        "port_security_enabled": is_public,
+        "port_security_enabled": False,
     }
-    if is_public:
-        port["security_groups"] = [
-            _ensure_public_security_group(project_id, request.slice_id, _param(request, "security_rules"))
-        ]
     if allocation.get("mac"):
         port["mac_address"] = allocation["mac"]
     if allocation.get("ip"):

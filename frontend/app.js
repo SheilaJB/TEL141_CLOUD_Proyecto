@@ -99,6 +99,24 @@ function errorText(err) {
     return err && err.message ? err.message : "Error desconocido";
 }
 
+const APPROVAL_PENDING_STATES = new Set(["VALIDATING", "PENDING"]);
+
+function isApprovalPending(request) {
+    return APPROVAL_PENDING_STATES.has(request.estado);
+}
+
+async function getRequestsState() {
+    try {
+        return { rows: await get("/cruds/requests"), error: null };
+    } catch (error) {
+        return { rows: null, error };
+    }
+}
+
+function approvalStatusError(error) {
+    return `<div class="card" style="border-color:var(--red)"><p><strong>No se pudo verificar el estado de aprobación.</strong> ${esc(errorText(error))} La edición y el borrado permanecen bloqueados.</p></div>`;
+}
+
 class ApiError extends Error {
     constructor(status, data) {
         super(`HTTP ${status}`);
@@ -362,24 +380,27 @@ function summarizeZones(servers, zones) {
 
 async function viewHome(main) {
     if (S.rol === "consumidor") {
-        const [quota, slices, pendingReqs] = await Promise.all([
+        const [quota, slices, requestState] = await Promise.all([
             get("/cruds/quota/me"),
             get("/cruds/slices"),
-            get("/cruds/requests?estado=PENDING").catch(() => []),
+            getRequestsState(),
         ]);
-        const pendingIds = new Set(pendingReqs.map(r => r.slice_id));
+        const requestsKnown = requestState.rows !== null;
+        const pendingReqs = requestState.rows || [];
+        const pendingIds = new Set(pendingReqs.filter(isApprovalPending).map(r => r.slice_id));
         const deployed = slices.filter(s => s.estado === "RUNNING");
         const drafts = slices.filter(s => s.estado === "DRAFT");
         const running = slices.filter(s => s.estado === "RUNNING").length;
         const updating = slices.filter(s => s.estado === "UPDATING").length;
-        const pendingDrafts = drafts.filter(d => pendingIds.has(d.id)).length;
+        const pendingDrafts = drafts.filter(d => !requestsKnown || pendingIds.has(d.id)).length;
         const editableDrafts = drafts.length - pendingDrafts;
         main.innerHTML = `
             <div class="page-head"><div><h2>Espacio de trabajo · ${esc(S.codigo)}</h2><p class="muted">Nivel ${esc(quota.nivel || S.nivel)}</p></div>
                 <button class="btn primary" id="go-new">+ Nuevo slice</button></div>
+            ${requestState.error ? approvalStatusError(requestState.error) : ""}
             <div class="grid cols-4">
                 ${stat("Slices desplegados", running, updating ? `${updating} en despliegue` : "En ejecución")}
-                ${stat("Borradores", editableDrafts, pendingDrafts ? `Editables · ${pendingDrafts} en aprobación` : "Listos para editar o enviar")}
+                ${stat("Borradores", editableDrafts, requestState.error ? "Bloqueados hasta verificar aprobación" : pendingDrafts ? `Editables · ${pendingDrafts} en aprobación` : "Listos para editar o enviar")}
                 ${quota.cuotas.map(quotaCard).join("")}
             </div>
             <div class="card" style="margin-top:18px">
@@ -643,11 +664,14 @@ async function viewSlices(main) {
 async function viewDrafts(main) {
     if (S.rol !== "consumidor") return go("home");
     const pageSize = 10;
-    const [drafts, zones, pendingReqs] = await Promise.all([
+    const [drafts, zones, requestState] = await Promise.all([
         get("/cruds/slices?estado=DRAFT"),
         cached("zones", "/cruds/zones"),
-        get("/cruds/requests?estado=PENDING").catch(() => []),
+        getRequestsState(),
     ]);
+    const requestsKnown = requestState.rows !== null;
+    const requests = requestState.rows || [];
+    const pendingReqs = requests.filter(isApprovalPending);
     const pendingIds = new Set(pendingReqs.map(r => r.slice_id));
     const activeZones = zones.filter(z => z.estado === "ACTIVE");
     const query = S.cache.draftQuery || "";
@@ -662,6 +686,7 @@ async function viewDrafts(main) {
                 <button class="btn" id="reload-drafts">Actualizar</button>
             </div>
         </div>
+        ${requestState.error ? approvalStatusError(requestState.error) : ""}
         <div class="page-head" style="margin-bottom:14px">
             <span class="muted">Borradores creados o importados listos para editar, copiar o enviar.</span>
             <input id="drafts-search" value="${esc(query)}" placeholder="Buscar borrador por nombre o zona..." style="max-width:280px">
@@ -676,18 +701,22 @@ async function viewDrafts(main) {
         return `<div class="table-wrap"><table><thead><tr>
             <th>Nombre</th><th>Estado</th><th>Zona</th><th>Modificado</th><th></th>
         </tr></thead><tbody>${rows.map(d => {
-            const isPend = pendingIds.has(d.id);
+            const approval = pendingReqs.find(r => r.slice_id === d.id);
+            const locked = !requestsKnown || pendingIds.has(d.id);
+            const lockTitle = requestsKnown
+                ? "No se puede editar ni borrar mientras la solicitud está pendiente."
+                : "No se puede editar ni borrar hasta verificar el estado de aprobación.";
             return `<tr>
             <td><strong>${esc(d.nombre)}</strong></td>
-            <td>${isPend ? badge("PENDING") : badge(d.estado)}</td>
+            <td>${approval ? badge(approval.estado) : badge(d.estado)}</td>
             <td>${esc(d.zona_nombre || d.zona_id || "—")}</td>
             <td>${fmtDate(d.fecha_modificacion || d.fecha_creacion)}</td>
             <td><div class="actions" style="justify-content:flex-end">
                 <button class="btn small" data-slice="${d.id}">Ver</button>
-                ${isPend ? "" : `<button class="btn small" data-edit-draft="${d.id}">Editar</button>`}
+                <button class="btn small" data-edit-draft="${d.id}" ${locked ? `disabled title="${lockTitle}"` : ""}>Editar</button>
                 <button class="btn small" data-copy-draft="${d.id}">Copiar</button>
                 <button class="btn small" data-exp-draft="${d.id}">Exportar</button>
-                ${isPend ? "" : `<button class="btn small danger" data-del-draft="${d.id}">Borrar</button>`}
+                <button class="btn small danger" data-del-draft="${d.id}" ${locked ? `disabled title="${lockTitle}"` : ""}>Borrar</button>
             </div></td>
         </tr>`;
         }).join("")}</tbody></table></div>`;
@@ -708,16 +737,24 @@ async function viewDrafts(main) {
         bindSliceLinks($("#drafts-table-wrap"));
 
         $$("[data-edit-draft]", $("#drafts-table-wrap")).forEach(b => b.onclick = async () => {
+            if (!requestsKnown || pendingIds.has(Number(b.dataset.editDraft))) return;
             const d = drafts.find(x => x.id === Number(b.dataset.editDraft));
-            const [summary, topo] = await Promise.all([get(`/cruds/slices/${d.id}`), get(`/cruds/slices/${d.id}/topology`)]);
-            go("edit", {
-                mode: "draft",
-                sliceId: d.id,
-                version: summary.version_activa_numero || 1,
-                name: summary.nombre,
-                zonaId: summary.zona_id,
-                spec: topo.spec,
-            });
+            try {
+                const [summary, topo] = await Promise.all([get(`/cruds/slices/${d.id}`), get(`/cruds/slices/${d.id}/topology`)]);
+                if (!Number.isInteger(topo.numero_version) || topo.numero_version < 1) {
+                    throw new Error("No se pudo determinar la versión DRAFT del slice.");
+                }
+                go("edit", {
+                    mode: "draft",
+                    sliceId: d.id,
+                    version: topo.numero_version,
+                    name: summary.nombre,
+                    zonaId: summary.zona_id,
+                    spec: topo.spec,
+                });
+            } catch (error) {
+                toast(errorText(error), "err");
+            }
         });
 
         $$("[data-copy-draft]", $("#drafts-table-wrap")).forEach(b => b.onclick = async () => {
@@ -751,19 +788,28 @@ async function viewDrafts(main) {
             URL.revokeObjectURL(url);
         });
 
-        $$("[data-del-draft]", $("#drafts-table-wrap")).forEach(b => b.onclick = () => {
+        $$("[data-del-draft]", $("#drafts-table-wrap")).forEach(b => b.onclick = async () => {
+            if (!requestsKnown || pendingIds.has(Number(b.dataset.delDraft))) return;
             const d = drafts.find(x => x.id === Number(b.dataset.delDraft));
-            confirmModal(
-                "Borrar borrador",
-                `¿Eliminar el borrador "${d.nombre}"?`,
-                "Borrar",
-                "danger",
-                async () => {
-                    await api("DELETE", `/slices/${d.id}/versions/${d.version_activa_numero || 1}`);
-                    toast("Borrador eliminado.", "ok");
-                    go("drafts");
-                },
-            );
+            try {
+                const topo = await get(`/cruds/slices/${d.id}/topology`);
+                if (!Number.isInteger(topo.numero_version) || topo.numero_version < 1) {
+                    throw new Error("No se pudo determinar la versión DRAFT del slice.");
+                }
+                confirmModal(
+                    "Borrar borrador",
+                    `¿Eliminar el borrador "${d.nombre}"?`,
+                    "Borrar",
+                    "danger",
+                    async () => {
+                        await api("DELETE", `/slices/${d.id}/versions/${topo.numero_version}`);
+                        toast("Borrador eliminado.", "ok");
+                        go("drafts");
+                    },
+                );
+            } catch (error) {
+                toast(errorText(error), "err");
+            }
         });
 
         $("#drafts-pager").innerHTML = filtered.length > pageSize
@@ -941,19 +987,24 @@ async function viewSlice(main, sliceId) {
     const render = async (first) => {
         const owner = S.rol === "consumidor";
         const isAdmin = S.rol === "admin";
-        const [summary, topo, reqs, flavors, servers, zones, allSlices] = await Promise.all([
+        const [summary, topo, requestState, flavors, servers, zones, allSlices] = await Promise.all([
             get(`/cruds/slices/${sliceId}`),
             get(`/cruds/slices/${sliceId}/topology`),
-            get("/cruds/requests").catch(() => []),
+            getRequestsState(),
             !owner ? cached("flavors", "/cruds/flavors").catch(() => []) : Promise.resolve([]),
             !owner ? get("/cruds/servers").catch(() => []) : Promise.resolve([]),
             !owner ? cached("zones", "/cruds/zones").catch(() => []) : Promise.resolve([]),
             !owner ? get("/cruds/slices").catch(() => []) : Promise.resolve([]),
         ]);
+        const requestsKnown = requestState.rows !== null;
+        const reqs = requestState.rows || [];
         if (S.view !== "slice") return;
         S.cache.currentSlice = { summary, topo };
-        const hasPending = owner && reqs.some(r => r.slice_id === sliceId && r.estado === "PENDING");
-        const pendingApproval = !owner ? reqs.find(r => r.slice_id === sliceId && r.estado === "PENDING") : null;
+        const sliceApproval = reqs.find(r => r.slice_id === sliceId && isApprovalPending(r));
+        const hasPending = owner && Boolean(sliceApproval);
+        const approvalUnknown = owner && !requestsKnown;
+        const mutationBlocked = owner && (hasPending || approvalUnknown);
+        const pendingApproval = !owner ? sliceApproval : null;
         const failedReq = !owner && summary.estado === "FAILED"
             ? reqs.find(r => r.slice_id === sliceId && r.motivo)
             : null;
@@ -970,18 +1021,20 @@ async function viewSlice(main, sliceId) {
             const allPublic = specVms.length >= 2 && pubCount === specVms.length;
             const zInfo = summarizeZones(servers, zones).find(z => z.id === summary.zona_id);
             const userSlices = allSlices.filter(s => s.usuario_id === summary.usuario_id && ["RUNNING", "UPDATING"].includes(s.estado)).length;
-            const userPending = reqs.filter(r => r.usuario_codigo === pendingApproval.usuario_codigo && r.estado === "PENDING").length;
+            const userPending = reqs.filter(r => r.usuario_codigo === pendingApproval.usuario_codigo && isApprovalPending(r)).length;
             const fitsZone = !zInfo || (reqRes.vcpu <= zInfo.cpuFree && reqRes.ram <= zInfo.ramFree);
             reviewCardHtml = `<div class="card" style="border-color:var(--primary)">
                 <div class="card-head">
                     <div class="actions" style="align-items:center">
                         <h3>Criterios de revisión operativa</h3>
-                        <span class="badge b-yellow">Solicitud PENDING</span>
+                        <span class="badge b-yellow">Solicitud ${esc(pendingApproval.estado)}</span>
                         <span class="badge b-blue">${esc(pendingApproval.usuario_codigo || "Consumidor")}</span>
                     </div>
                     <div class="actions">
-                        <button class="btn small success" data-approve="${pendingApproval.deployment_id}">Aprobar</button>
-                        <button class="btn small danger" data-reject="${pendingApproval.deployment_id}">Rechazar</button>
+                        ${pendingApproval.estado === "PENDING" ? `
+                            <button class="btn small success" data-approve="${pendingApproval.deployment_id}">Aprobar</button>
+                            <button class="btn small danger" data-reject="${pendingApproval.deployment_id}">Rechazar</button>
+                        ` : `<span class="muted">La solicitud sigue en validación.</span>`}
                     </div>
                 </div>
                 <div class="grid cols-4">
@@ -993,9 +1046,12 @@ async function viewSlice(main, sliceId) {
             </div>`;
         }
         const isDraft = summary.estado === "DRAFT" && !summary.version_activa_numero;
-        const canEditDraft = owner && isDraft && !hasPending;
+        const canEditDraft = owner && isDraft;
         const canUpdate = owner && summary.estado === "RUNNING" && summary.version_activa_numero;
-        const canDestroy = owner && !hasPending && ["DRAFT", "RUNNING", "STOPPED", "FAILED"].includes(summary.estado);
+        const canDestroy = owner && ["DRAFT", "RUNNING", "STOPPED", "FAILED"].includes(summary.estado);
+        const actionDisabled = mutationBlocked
+            ? `disabled title="${approvalUnknown ? "No se pudo verificar el estado de aprobación." : "Hay una solicitud de aprobación pendiente."}"`
+            : "";
         const nodes = liveNodes(topo);
         const links = topo.enlaces || [];
         const ipsByNode = {};
@@ -1005,21 +1061,22 @@ async function viewSlice(main, sliceId) {
             ipsByNode[p.nodo_name].push(p.public ? `${ip(p.ip)} (Pública)` : ip(p.ip));
         }));
         const out = first ? "" : ($("#slice-out") ? $("#slice-out").innerHTML : "");
-        const headBadge = isDraft && hasPending ? badge("PENDING") : badge(summary.estado);
+        const headBadge = isDraft && sliceApproval ? badge(sliceApproval.estado) : badge(summary.estado);
         main.innerHTML = `
             <div class="page-head">
                 <div><h2>${esc(summary.nombre)} ${headBadge}</h2>
                     <p class="muted">${isAdmin ? `Slice #${summary.id} · ` : ""}${esc(summary.zona_nombre || "")} · versión ${topo.numero_version ? `v${topo.numero_version}` : "—"}</p></div>
                 <div class="actions">
                     <button class="btn" id="back">← Volver</button>
-                    ${canEditDraft ? `<button class="btn" id="a-edit">Editar borrador</button>
-                        <button class="btn" id="a-validate">Validar</button>
-                        <button class="btn primary" id="a-deploy">${S.nivel === "basico" ? "Enviar a aprobación" : "Desplegar"}</button>` : ""}
-                    ${canUpdate ? `<button class="btn primary" id="a-update">Modificar</button>` : ""}
-                    ${canDestroy ? `<button class="btn danger" id="a-destroy">${isDraft ? "Borrar borrador" : "Destruir"}</button>` : ""}
+                    ${canEditDraft ? `<button class="btn" id="a-edit" ${actionDisabled}>Editar borrador</button>
+                        <button class="btn" id="a-validate" ${actionDisabled}>Validar</button>
+                        <button class="btn primary" id="a-deploy" ${actionDisabled}>${S.nivel === "basico" ? "Enviar a aprobación" : "Desplegar"}</button>` : ""}
+                    ${canUpdate ? `<button class="btn primary" id="a-update" ${actionDisabled}>Modificar</button>` : ""}
+                    ${canDestroy ? `<button class="btn danger" id="a-destroy" ${actionDisabled}>${isDraft ? "Borrar borrador" : "Destruir"}</button>` : ""}
                 </div>
             </div>
-            ${isDraft && hasPending ? `<div class="card" style="border-color:var(--yellow)"><p><strong>En espera de aprobación:</strong> esta solicitud fue enviada al operador y está en estado ${badge("PENDING")}. No se puede editar ni borrar hasta que sea atendida.</p></div>` : ""}
+            ${requestState.error ? approvalStatusError(requestState.error) : ""}
+            ${isDraft && hasPending ? `<div class="card" style="border-color:var(--yellow)"><p><strong>En espera de aprobación:</strong> esta solicitud fue enviada al operador y está en estado ${badge(sliceApproval.estado)}. No se puede editar ni borrar hasta que sea atendida.</p></div>` : ""}
             ${reviewCardHtml}
             ${failedReq ? `<div class="card" style="border-color:var(--red)"><p><strong>Motivo del fallo:</strong> ${esc(failedReq.motivo)}</p></div>` : ""}
             <div class="grid cols-2">
@@ -1134,38 +1191,52 @@ async function viewSlice(main, sliceId) {
         $("#close-out").onclick = () => $("#slice-out-card").classList.add("hidden");
         const n = topo.numero_version;
         const showOut = html => { $("#slice-out").innerHTML = html; $("#slice-out-card").classList.remove("hidden"); };
-        if ($("#a-edit")) $("#a-edit").onclick = () => go("edit", { mode: "draft", sliceId, version: n, spec: topo.spec, zonaId: summary.zona_id, name: summary.nombre });
+        if ($("#a-edit")) $("#a-edit").onclick = () => {
+            if (mutationBlocked) return;
+            go("edit", { mode: "draft", sliceId, version: n, spec: topo.spec, zonaId: summary.zona_id, name: summary.nombre });
+        };
         if ($("#a-validate")) $("#a-validate").onclick = async () => {
+            if (mutationBlocked) return;
             try { showOut(validationHtml(await post(`/slices/${sliceId}/versions/${n}/validate`))); } catch (err) { toast(errorText(err), "err"); }
         };
         if ($("#a-plan")) $("#a-plan").onclick = async () => {
+            if (mutationBlocked) return;
             try { showOut(planHtml(await post(`/slices/${sliceId}/versions/${n}/plan`))); } catch (err) { toast(errorText(err), "err"); }
         };
-        if ($("#a-deploy")) $("#a-deploy").onclick = () => confirmModal(
-            S.nivel === "basico" ? "Enviar a aprobación" : "Desplegar slice",
-            `Se enviará la versión v${n} de "${summary.nombre}".`,
-            S.nivel === "basico" ? "Enviar" : "Desplegar",
-            "primary",
-            async () => {
-                const d = await post(`/slices/${sliceId}/versions/${n}/deploy`);
-                showOut(deploymentHtml(d));
-                toast(d.approval_status === "PENDING" ? "Despliegue enviado: espera aprobación del operador." : "Despliegue iniciado.", "ok");
-                render(false);
-            },
-        );
-        if ($("#a-update")) $("#a-update").onclick = () => go("edit", { mode: "update", sliceId, version: summary.version_activa_numero, spec: topo.spec, zonaId: summary.zona_id, name: summary.nombre });
-        if ($("#a-destroy")) $("#a-destroy").onclick = () => isDraft
-            ? confirmModal("Borrar borrador", `¿Eliminar el borrador v${n} de "${summary.nombre}"?`, "Borrar", "danger", async () => {
+        if ($("#a-deploy")) $("#a-deploy").onclick = () => {
+            if (mutationBlocked) return;
+            confirmModal(
+                S.nivel === "basico" ? "Enviar a aprobación" : "Desplegar slice",
+                `Se enviará la versión v${n} de "${summary.nombre}".`,
+                S.nivel === "basico" ? "Enviar" : "Desplegar",
+                "primary",
+                async () => {
+                    const d = await post(`/slices/${sliceId}/versions/${n}/deploy`);
+                    showOut(deploymentHtml(d));
+                    toast(d.approval_status === "PENDING" ? "Despliegue enviado: espera aprobación del operador." : "Despliegue iniciado.", "ok");
+                    render(false);
+                },
+            );
+        };
+        if ($("#a-update")) $("#a-update").onclick = () => {
+            if (mutationBlocked) return;
+            go("edit", { mode: "update", sliceId, version: summary.version_activa_numero, spec: topo.spec, zonaId: summary.zona_id, name: summary.nombre });
+        };
+        if ($("#a-destroy")) $("#a-destroy").onclick = () => {
+            if (mutationBlocked) return;
+            return isDraft
+                ? confirmModal("Borrar borrador", `¿Eliminar el borrador v${n} de "${summary.nombre}"?`, "Borrar", "danger", async () => {
                 await api("DELETE", `/slices/${sliceId}/versions/${n}`);
                 toast("Borrador eliminado.", "ok");
                 go("drafts");
             })
-            : confirmModal("Destruir slice", `Se eliminarán todas las VMs y redes de "${summary.nombre}". No se puede deshacer.`, "Destruir", "danger", async () => {
-                const d = await post(`/slices/${sliceId}/destroy`);
-                showOut(deploymentHtml(d));
-            toast("Destrucción iniciada.", "ok");
-            render(false);
-        });
+                : confirmModal("Destruir slice", `Se eliminarán todas las VMs y redes de "${summary.nombre}". No se puede deshacer.`, "Destruir", "danger", async () => {
+                    const d = await post(`/slices/${sliceId}/destroy`);
+                    showOut(deploymentHtml(d));
+                    toast("Destrucción iniciada.", "ok");
+                    render(false);
+                });
+        };
     };
     await render(true);
     startPolling(() => render(false).catch(() => {}));
@@ -1685,7 +1756,7 @@ async function viewRequests(main) {
     const query = S.cache.reqQuery || "";
     const pageSize = 10;
     const rows = await get(`/cruds/requests${filter ? `?estado=${filter}` : ""}`);
-    const states = ["", "PENDING", "APPROVED", "REJECTED_BY_OPERATOR", "REJECTED_BY_SYSTEM"];
+    const states = ["", "VALIDATING", "PENDING", "APPROVED", "REJECTED_BY_OPERATOR", "REJECTED_BY_SYSTEM"];
     main.innerHTML = `
         <div class="page-head">
             <div><h2>Mis solicitudes</h2><p class="muted" id="req-count">${rows.length} resultados · Solo consulta de estado y motivo</p></div>
@@ -1746,7 +1817,7 @@ async function viewApprovals(main) {
     const query = S.cache.approvalQuery || "";
     const pageSize = 10;
     const rows = await get(`/cruds/requests${filter ? `?estado=${filter}` : ""}`);
-    const states = ["PENDING", "APPROVED", "REJECTED_BY_OPERATOR", "REJECTED_BY_SYSTEM", ""];
+    const states = ["VALIDATING", "PENDING", "APPROVED", "REJECTED_BY_OPERATOR", "REJECTED_BY_SYSTEM", ""];
     main.innerHTML = `<div class="page-head"><div><h2>Aprobaciones</h2><p class="muted" id="appr-count">Solicitudes de despliegue de los consumidores</p></div>
         <button class="btn" id="reload">Actualizar</button></div>
         <div class="page-head" style="margin-bottom:14px">

@@ -1,6 +1,7 @@
 """
 config.py — Configuración y Políticas de Rutas del API Gateway
 """
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,10 +25,53 @@ def load_public_key() -> str:
     return ""
 
 
-INTERNAL_SERVICE_TOKEN = os.getenv(
-    "ORCHESTRATOR_INTERNAL_SERVICE_TOKEN",
-    os.getenv("INTERNAL_SERVICE_TOKEN", "4f10228bcac31e22155deea948bf9b7245e5758dc5aa9c08bb7cae8005d9e937")
-)
+# Token de servicio interno: sin valor por defecto. El gateway falla al arrancar
+# si no está configurado (ver app.main.lifespan).
+INTERNAL_SERVICE_TOKEN = (
+    os.getenv("ORCHESTRATOR_INTERNAL_SERVICE_TOKEN")
+    or os.getenv("INTERNAL_SERVICE_TOKEN")
+    or ""
+).strip()
+
+
+def _cors_origins() -> list[str]:
+    """Orígenes permitidos para CORS (vacío = solo same-origin)."""
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+        return [str(origin).strip() for origin in parsed if str(origin).strip()]
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+CORS_ORIGINS = _cors_origins()
+
+# -----------------------------------------------------------------------------
+# Lista blanca del perímetro: lo que no empiece por estos prefijos es 404.
+# El frontend solo consume /auth, /cruds y /slices a través del gateway.
+# -----------------------------------------------------------------------------
+ALLOWED_PREFIXES: tuple[str, ...] = ("/auth", "/cruds", "/slices")
+
+
+def is_allowed_path(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in ALLOWED_PREFIXES
+    )
+
+
+def normalize_path(raw: str) -> str | None:
+    """Ruta canónica para política y proxy; rechaza dot-segments y caracteres raros."""
+    if "\\" in raw or "\x00" in raw:
+        return None
+    segments = [segment for segment in raw.split("/") if segment]
+    if any(segment in {".", ".."} for segment in segments):
+        return None
+    return "/" + "/".join(segments)
 
 # Mapeo de URLs base de microservicios internos
 UPSTREAMS = {
@@ -59,6 +103,10 @@ ADMIN = RoutePolicy(public=False, roles=frozenset({"admin"}))
 
 
 def get_route_policy(path: str, method: str) -> Optional[RoutePolicy]:
+    # Perímetro: fuera de la lista blanca no hay política (el dispatcher responde 404).
+    if not is_allowed_path(path):
+        return None
+
     # Rutas públicas (login, refresh, logout, monitoreo)
     if path in {
         "/auth/login", "/auth/refresh", "/auth/logout",
@@ -105,9 +153,5 @@ def get_route_policy(path: str, method: str) -> Optional[RoutePolicy]:
             return ADMIN
         return RoutePolicy(public=False)
 
-    # Image
-    if path.startswith("/image"):
-        return ADMIN
-
-    # Por defecto, cualquier otra ruta requiere estar autenticado
+    # Cualquier otra ruta de la lista blanca requiere autenticación.
     return AUTHENTICATED

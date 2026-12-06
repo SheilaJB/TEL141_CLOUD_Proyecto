@@ -6,6 +6,7 @@ Cumple con la Rúbrica R1, R1B, R1C y el contrato AUTHENTICATION.rst:
 - Sanitización e inyección de X-Internal-Token y X-User-*.
 - Proxy híbrido con soporte nativo para Streaming de archivos masivos (ISOs/QCOW2).
 """
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -17,12 +18,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import (
-    load_public_key, get_route_policy, UPSTREAMS,
-    MAX_BODY_SIZE, RoutePolicy
+    CORS_ORIGINS,
+    INTERNAL_SERVICE_TOKEN,
+    MAX_BODY_SIZE,
+    UPSTREAMS,
+    get_route_policy,
+    is_allowed_path,
+    load_public_key,
+    normalize_path,
 )
 from app.proxy import (
     sanitize_and_prepare_headers, forward_request, stream_request
 )
+
+logger = logging.getLogger(__name__)
 
 ISSUER = "tel141-auth"
 AUDIENCE = "tel141-edge"
@@ -30,9 +39,14 @@ AUDIENCE = "tel141-edge"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # 1. Cargar clave pública en memoria del proceso
+    # 1. Clave pública en memoria del proceso (sin ella todo sería 500)
     app.state.public_key = load_public_key()
-    # 2. Cliente HTTP compartido con connection pooling
+    if not app.state.public_key:
+        raise RuntimeError("JWT public key is not configured for the API gateway")
+    # 2. Sin token interno no se puede hablar con los servicios internos
+    if not INTERNAL_SERVICE_TOKEN:
+        raise RuntimeError("ORCHESTRATOR_INTERNAL_SERVICE_TOKEN is required")
+    # 3. Cliente HTTP compartido con connection pooling
     app.state.http_client = httpx.AsyncClient(timeout=30.0)
     yield
     await app.state.http_client.aclose()
@@ -41,24 +55,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="TEL141 API Gateway - Grupo 3",
     description="Gateway de Borde perimetral para Orquestador Cloud (Stateless, RS256, Streaming)",
-    lifespan=lifespan
+    lifespan=lifespan,
+    # El borde no publica documentación interactiva
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=bool(CORS_ORIGINS),
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-Id"]
+    expose_headers=["X-Request-Id"],
 )
 
 
-def _resolve_target_url(path: str, query: str = "") -> str:
+def _resolve_target_url(path: str, query: str = "") -> str | None:
     """
     Resuelve la URL destino en la red Docker interna según el prefijo de servicio.
+    Devuelve None si la ruta no está en la lista blanca: no existe fallback.
     """
-    clean_path = "/" + path.lstrip("/")
+    if not is_allowed_path(path):
+        return None
+
+    clean_path = path
 
     # 1. Rutas de autenticación
     if clean_path.startswith("/auth") or clean_path in {"/login", "/refresh", "/logout", "/verify"}:
@@ -83,15 +105,9 @@ def _resolve_target_url(path: str, query: str = "") -> str:
         suffix = clean_path.removeprefix("/cruds")
         target = f"{base}/cruds{suffix}"
 
-    # 4. Image Manager
-    elif clean_path.startswith("/image"):
-        base = UPSTREAMS["image"].rstrip("/")
-        target = f"{base}{clean_path}"
-
     else:
-        # Fallback a servicio auth o slice
-        base = UPSTREAMS["slices"].rstrip("/")
-        target = f"{base}{clean_path}"
+        # Sin coincidencia no hay destino: el gateway no hace de fallback.
+        return None
 
     if query:
         target = f"{target}?{query}"
@@ -120,13 +136,34 @@ async def gateway_dispatcher(path: str, request: Request):
     6. Reenvía mediante streaming o memoria al microservicio correspondiente.
     """
     request_id = str(uuid4())
-    norm_path = "/" + path.lstrip("/")
+    normalized = normalize_path(path)
+    if normalized is None:
+        logger.warning(
+            "Rejected gateway path",
+            extra={"path": path, "reason": "invalid_path"},
+        )
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Recurso no encontrado."},
+            headers={"X-Request-Id": request_id},
+        )
 
     # Permitir peticiones preflight CORS directamente
     if request.method == "OPTIONS":
         return Response(status_code=204)
 
-    policy = get_route_policy(norm_path, request.method)
+    policy = get_route_policy(normalized, request.method)
+    target_url = _resolve_target_url(normalized, request.url.query)
+    if policy is None or target_url is None:
+        logger.warning(
+            "Rejected gateway path",
+            extra={"path": normalized, "method": request.method, "reason": "not_allowed"},
+        )
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Recurso no encontrado."},
+            headers={"X-Request-Id": request_id},
+        )
     claims = None
 
     # Verificación de Seguridad y RBAC para rutas protegidas
@@ -179,8 +216,7 @@ async def gateway_dispatcher(path: str, request: Request):
                 headers={"X-Request-Id": request_id}
             )
 
-    # Resolución de URL y preparación de cabeceras seguras
-    target_url = _resolve_target_url(norm_path, request.url.query)
+    # Preparación de cabeceras seguras (el destino ya quedó validado arriba)
     forward_headers = sanitize_and_prepare_headers(request, claims=claims, request_id=request_id)
 
     # Identificar si es subida masiva (Streaming) o payload JSON normal

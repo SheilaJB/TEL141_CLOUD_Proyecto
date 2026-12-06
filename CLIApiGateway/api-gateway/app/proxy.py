@@ -17,6 +17,11 @@ HOP_BY_HOP_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade"
 }
+# Cabeceras de proxy que el cliente no puede imponer: se recalculan abajo.
+PROXY_HEADERS = {
+    "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host",
+    "x-real-ip", "forwarded",
+}
 
 
 def sanitize_and_prepare_headers(
@@ -34,11 +39,17 @@ def sanitize_and_prepare_headers(
         # Filtro de hop-by-hop, host y cualquier cabecera X-User-* o X-Internal-Token inyectada por el cliente
         if (
             norm in HOP_BY_HOP_HEADERS
+            or norm in PROXY_HEADERS
             or norm in {"host", "content-length", "x-internal-token", "x-request-id"}
             or norm.startswith("x-user-")
         ):
             continue
         forwarded[name] = value
+
+    client_host = request.client.host if request.client else ""
+    if client_host:
+        forwarded["X-Forwarded-For"] = client_host
+    forwarded["X-Forwarded-Proto"] = request.url.scheme
 
     # Inyección de cabeceras seguras para el backend interno
     if request_id:

@@ -27,7 +27,6 @@ class Settings(BaseSettings):
     headroom_memory_max_mb: int = Field(
         gt=0, validation_alias="HEADROOM_MEMORY_MAX_MB"
     )
-    workflow_recovery_interval_seconds: int = Field(default=30, gt=0)
     capabilities_dir: Path | None = None
 
 

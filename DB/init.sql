@@ -163,7 +163,7 @@ INSERT INTO slices.servidor (ip_serv, mac_serv, ssh_port, total_cpu_cores, total
     ('192.168.201.1', 'fa:16:3e:6d:2a:ec', 5811, 4, 3490, 7000, 1),       -- server 1
     ('192.168.201.2', 'fa:16:3e:0c:21:0d', 5812, 4, 3490, 7300, 2),       -- server 2
     ('192.168.201.3', 'fa:16:3e:05:b2:5d', 5813, 4, 3490, 7100, 2),       -- server 3
-    ('192.168.201.4', 'fa:16:3e:71:e4:8e', 5814, 4, 3490, 7100, 2),       -- server 4
+    ('192.168.201.4', 'fa:16:3e:71:e4:8e', 5814, 4, 7290, 7100, 2),       -- server 4
     -- Workers OpenStack (ids 5-7 = OS_COMPUTE_HOSTS 5:worker1,6:worker2,7:worker3).
     -- Físico: 4 vCPU, 3935 MB RAM, 9750 MB disco; se deja margen para
     -- nova-compute y el agente OVS de Neutron.

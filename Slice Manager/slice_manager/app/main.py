@@ -1,10 +1,7 @@
-import asyncio
-import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import asyncpg
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
@@ -16,34 +13,11 @@ from slice_manager.app.api.slices import router as slices_router
 from slice_manager.app.api.zones import router as zones_router
 from slice_manager.app.config import get_settings
 from slice_manager.app.domain.errors import DomainError, InsufficientCapacityError
-from slice_manager.app.domain.slice_service import SliceService
 from slice_manager.app.internal_api.deployments import router as internal_router
 from slice_manager.app.internal_api.images import router as internal_images_router
 from slice_manager.app.planning.errors import InvalidSpecError
-from slice_manager.app.repositories.deployments import DeploymentRepository
 from slice_manager.app.repositories.database import create_pool
 from slice_manager.app.temporal_client import TemporalWorkflowClient
-
-logger = logging.getLogger(__name__)
-
-
-async def recover_pending_workflows(application: FastAPI) -> None:
-    settings = get_settings()
-    while True:
-        await asyncio.sleep(settings.workflow_recovery_interval_seconds)
-        service = SliceService(
-            pool=application.state.database_pool,
-            repository=DeploymentRepository(),
-            workflow_client=application.state.temporal_workflow_client,
-            settings=settings,
-        )
-        try:
-            await service.recover_pending_workflows()
-        except (asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
-            logger.error(
-                "Could not scan for pending deployments",
-                extra={"error": str(exc)},
-            )
 
 
 @asynccontextmanager
@@ -52,15 +26,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     pool = await create_pool(settings.database_url)
     application.state.database_pool = pool
     application.state.temporal_workflow_client = TemporalWorkflowClient(settings)
-    recovery_task = asyncio.create_task(recover_pending_workflows(application))
     try:
         yield
     finally:
-        recovery_task.cancel()
-        try:
-            await recovery_task
-        except asyncio.CancelledError:
-            pass
         await pool.close()
 
 

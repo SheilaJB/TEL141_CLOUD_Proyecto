@@ -216,10 +216,17 @@ class WorkflowHelpers:
         while isinstance(current, ActivityError) and isinstance(current.cause, Exception):
             current = current.cause
         raw_code = current.type if isinstance(current, ApplicationError) else None
-        try:
-            code = ErrorCode(raw_code) if raw_code is not None else ErrorCode.BACKEND_UNAVAILABLE
-        except ValueError:
-            code = ErrorCode.BACKEND_UNAVAILABLE
+        java_codes = {
+            "CAPACITY_EXCEEDED": ErrorCode.CAPACITY_EXCEEDED,
+            "CONFLICT": ErrorCode.CONFLICT,
+        }
+        if raw_code in java_codes:
+            code = java_codes[raw_code]
+        else:
+            try:
+                code = ErrorCode(raw_code) if raw_code is not None else ErrorCode.BACKEND_UNAVAILABLE
+            except ValueError:
+                code = ErrorCode.BACKEND_UNAVAILABLE
         retryable = not (
             isinstance(current, ApplicationError) and current.non_retryable
         )

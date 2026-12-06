@@ -587,45 +587,6 @@ class SliceService:
             ) from exc
         return ApprovalStatus(status)
 
-    async def recover_pending_workflows(self) -> int:
-        if not self._settings.internal_service_token:
-            logger.error(
-                "Cannot recover pending workflows without the internal service token"
-            )
-            return 0
-        pending: list[tuple[int, str, str]] = []
-        async with self._pool.acquire() as connection:
-            async with connection.transaction():
-                rows = await self._repository.list_pending_workflows(connection)
-                for row in rows:
-                    workflow_id = row["workflow_id"]
-                    if workflow_id is None:
-                        workflow_id = await self._repository.ensure_workflow_id(
-                            connection, row["id"]
-                        )
-                    pending.append((row["id"], workflow_id, row["tipo"]))
-        started = 0
-        for deployment_id, workflow_id, tipo in pending:
-            try:
-                if tipo == "DESTROY":
-                    await self._workflow_client.start_destroy(deployment_id, workflow_id)
-                elif tipo == "UPDATE":
-                    await self._workflow_client.start_update(deployment_id, workflow_id)
-                else:
-                    await self._workflow_client.start_deploy(deployment_id, workflow_id)
-                started += 1
-            except WorkflowStartError as exc:
-                logger.error(
-                    "Could not recover pending deployment workflow",
-                    extra={
-                        "deployment_id": deployment_id,
-                        "workflow_id": workflow_id,
-                        "idempotency_key": deployment_id,
-                        "error": str(exc),
-                    },
-                )
-        return started
-
     async def get_plan(self, deployment_id: int) -> DeploymentContext:
         async with self._pool.acquire() as connection:
             row = await self._repository.get_deployment_context(

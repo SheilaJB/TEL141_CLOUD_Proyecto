@@ -117,18 +117,6 @@ class DeploymentRepository:
             zone_id,
         )
 
-    async def list_pending_workflows(
-        self, connection: asyncpg.Connection
-    ) -> list[asyncpg.Record]:
-        return await connection.fetch(
-            """
-            SELECT id, workflow_id, tipo
-            FROM slices.deployment
-            WHERE estado = 'PENDING' AND workflow_id IS NULL
-            ORDER BY id
-            """
-        )
-
     async def ensure_workflow_id(
         self, connection: asyncpg.Connection, deployment_id: int
     ) -> str:

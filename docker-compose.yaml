@@ -97,9 +97,14 @@ services:
         condition: service_healthy
     environment:
       TEMPORAL_ADDRESS: temporal:7233
-      TEMPORAL_CORS_ORIGINS: http://localhost:${EDGE_PORT:-8443}
+      # Se sirve bajo el mismo origen del frontend (nginx) para que el iframe
+      # no sea contenido mixto. Sin auth, por decisión de diseño.
+      TEMPORAL_UI_PUBLIC_PATH: /monitor/temporal
+      TEMPORAL_CORS_ORIGINS: https://${PUBLIC_HOST:-10.20.11.176}
+      TEMPORAL_CSRF_COOKIE_INSECURE: "false"
     ports:
-      - "${TEMPORAL_UI_PORT:-8080}:8080"
+      # Solo loopback: se accede por el frontend o por túnel SSH.
+      - "127.0.0.1:${TEMPORAL_UI_PORT:-8080}:8080"
     networks: [backend, public]
 
   # Slice Manager (API + cliente Temporal)
@@ -338,7 +343,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-${ORCHESTRATOR_INTERNAL_SERVICE_TOKEN}}
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173", "http://localhost:5174", "http://localhost:3000"]}
     ports:
-      - "${EDGE_PORT:-8443}:8443"
+      # Solo loopback: el único ingreso del navegador es el frontend TLS.
+      - "127.0.0.1:${EDGE_PORT:-8443}:8443"
     volumes:
       - ${EDGE_KEYS_DIR:-./AuthAuthz/keys}:/run/edge-keys:ro
     networks: [backend, public]
@@ -349,10 +355,13 @@ services:
     depends_on:
       - api-gateway
     ports:
-      - "${FRONTEND_PORT:-8081}:80"
+      - "${FRONTEND_HTTP_PORT:-8081}:80"
+      - "${FRONTEND_TLS_PORT:-443}:443"
     volumes:
       - ./frontend:/usr/share/nginx/html:ro
       - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ${EDGE_KEYS_DIR:-./AuthAuthz/keys}:/etc/nginx/edge-keys:ro
     networks: [public]
 
   # -----------------------------------------------------------------------------
@@ -361,12 +370,18 @@ services:
   prometheus:
     image: prom/prometheus:v2.50.0
     restart: unless-stopped
+    # Servido bajo /monitor/prometheus/ (route-prefix) para el frontend HTTPS.
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.external-url=https://${PUBLIC_HOST:-10.20.11.176}/monitor/prometheus/"
+      - "--web.route-prefix=/monitor/prometheus/"
     volumes:
       - ./Monitoreo/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./Monitoreo/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - promdata:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     networks: [backend, adapter, public]
 
   postgres-exporter:
@@ -453,18 +468,22 @@ services:
       - prometheus
       - loki
     environment:
+      # Servida bajo /monitor/grafana/ del frontend HTTPS (mismo origen, sin mixed content)
+      - GF_SERVER_ROOT_URL=https://${PUBLIC_HOST:-10.20.11.176}/monitor/grafana/
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
       - GF_SECURITY_ALLOW_EMBEDDING=true
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
-      - GF_SECURITY_COOKIE_SECURE=false
-      - GF_SECURITY_COOKIE_SAMESITE=none
+      - GF_SECURITY_COOKIE_SECURE=true
+      - GF_SECURITY_COOKIE_SAMESITE=lax
     volumes:
       - ./Monitoreo/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./Monitoreo/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./Monitoreo/grafana/dashboards/json:/var/lib/grafana/dashboards:ro
       - grafanadata:/var/lib/grafana
     ports:
-      - "3001:3000"
+      # Solo loopback: se accede por el frontend o por túnel SSH.
+      - "127.0.0.1:3001:3000"
     networks: [backend, public]
 
 networks:

@@ -2422,10 +2422,11 @@ function renderDeployStepper(d) {
 
 async function viewMonitoring(main) {
     if (S.rol !== "admin") return go("home");
-    const host = location.hostname || "localhost";
-    const grafanaUrl = `http://${host}:3001`;
-    const promUrl = `http://${host}:9090`;
-    const temporalUrl = `http://${host}:8080`;
+    // Monitoreo bajo el mismo origen HTTPS (nginx -> servicio); así el iframe
+    // no es contenido mixto y los enlaces no salen del perímetro del frontend.
+    const grafanaUrl = "/monitor/grafana";
+    const promUrl = "/monitor/prometheus";
+    const temporalUrl = "/monitor/temporal";
 
     const tab = S.cache.monTab || "overview";
     const depFilter = S.cache.monDepFilter ?? "";

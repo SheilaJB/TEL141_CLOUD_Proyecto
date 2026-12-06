@@ -73,6 +73,11 @@ INVERSE_OPERATIONS = {
     ActionOp.STOP_VM: ActionOp.START_VM,
 }
 
+PARTIAL_FAILURE_OPS = frozenset(
+    {ActionOp.CREATE_VM, ActionOp.CREATE_LINK, ActionOp.ATTACH_PORT}
+)
+BEST_EFFORT_COMPENSATION_OPS = frozenset({ActionOp.DETACH_PORT})
+
 
 @workflow.defn(name="DeployWorkflow")
 class DeployWorkflow(WorkflowHelpers):
@@ -91,6 +96,7 @@ class DeployWorkflow(WorkflowHelpers):
     @workflow.run
     async def run(self, deployment_id: int) -> str:
         applied: list[Action] = []
+        partial_failures: list[Action] = []
         reservation_attempted = False
         context: DeploymentContext | None = None
         allocation_by_node: dict[UUID, int] = {}
@@ -283,6 +289,7 @@ class DeployWorkflow(WorkflowHelpers):
                 on_round_success=lambda succeeded: applied.extend(
                     prepared_actions[action.id].action for action in succeeded
                 ),
+                on_round_failure=partial_failures.extend,
                 progress=progress,
             )
 
@@ -324,6 +331,7 @@ class DeployWorkflow(WorkflowHelpers):
                 context=context,
                 deployment_id=deployment_id,
                 applied=applied,
+                partial_failures=partial_failures,
                 allocation_by_node=allocation_by_node,
                 reservation_attempted=reservation_attempted,
                 prepared_actions=prepared_actions,
@@ -366,11 +374,11 @@ class DeployWorkflow(WorkflowHelpers):
                 type=ErrorCode.CONFLICT.value,
                 non_retryable=True,
             )
-        if prepared_action is not None:
+        if prepared_action is not None and not compensating:
             action = prepared_action.action
-        server_id = None
+        server_id = prepared_action.server_id if prepared_action is not None else None
         if action.op == ActionOp.CREATE_VM:
-            server_id = allocation_by_node.get(action.target.id)
+            server_id = allocation_by_node.get(action.target.id, server_id)
             if server_id is None:
                 raise ApplicationError(
                     f"No Placement allocation exists for node {action.target.id}",
@@ -378,7 +386,7 @@ class DeployWorkflow(WorkflowHelpers):
                     non_retryable=True,
                 )
         elif action.op == ActionOp.ATTACH_PORT:
-            server_id = allocation_by_node.get(action.target.node_id)
+            server_id = allocation_by_node.get(action.target.node_id, server_id)
             if server_id is None:
                 raise ApplicationError(
                     f"No Placement allocation exists for node {action.target.node_id}",
@@ -428,6 +436,7 @@ class DeployWorkflow(WorkflowHelpers):
         context: DeploymentContext | None,
         deployment_id: int,
         applied: list[Action],
+        partial_failures: list[Action],
         allocation_by_node: dict[UUID, int],
         reservation_attempted: bool,
         prepared_actions: dict[str, AdapterActionInput],
@@ -446,8 +455,26 @@ class DeployWorkflow(WorkflowHelpers):
                 if compensation_error is None:
                     compensation_error = self._error_from_exception(exc)
         if context is not None:
-            for action in reversed(applied):
-                inverse = self._inverse_action(action)
+            failed_creations = [
+                prepared_actions[action.id].action
+                for action in partial_failures
+                if action.op in PARTIAL_FAILURE_OPS
+                and action.id in prepared_actions
+                and self._has_transport(prepared_actions[action.id])
+            ]
+
+            for action in reversed([*applied, *failed_creations]):
+                prepared = prepared_actions.get(action.id)
+                try:
+                    inverse = self._compensation_action(action)
+                except (KeyError, ValueError) as exc:
+                    if compensation_error is None:
+                        compensation_error = ErrorResponse(
+                            code=ErrorCode.CONFLICT,
+                            message=f"Could not build the compensation of action {action.id}: {exc}",
+                            retryable=False,
+                        )
+                    continue
                 if inverse is None:
                     if compensation_error is None:
                         compensation_error = ErrorResponse(
@@ -461,12 +488,24 @@ class DeployWorkflow(WorkflowHelpers):
                         context,
                         inverse,
                         allocation_by_node,
+                        prepared_action=prepared,
                         compensating=True,
-                        prepared_action=prepared_actions.get(action.id),
                     )
                 except (ActivityError, ApplicationError) as exc:
+                    error = self._error_from_exception(exc)
+                    if inverse.op in BEST_EFFORT_COMPENSATION_OPS:
+                        workflow.logger.warning(
+                            "Best-effort compensation step failed",
+                            extra={
+                                "deployment_id": deployment_id,
+                                "action_id": action.id,
+                                "operation": inverse.op.value,
+                                "error": error.message,
+                            },
+                        )
+                        continue
                     if compensation_error is None:
-                        compensation_error = self._error_from_exception(exc)
+                        compensation_error = error
         if context is not None:
             try:
                 await self._execute_activity(
@@ -507,3 +546,25 @@ class DeployWorkflow(WorkflowHelpers):
                 "after": inverse_after,
             }
         )
+
+    @staticmethod
+    def _has_transport(prepared: AdapterActionInput) -> bool:
+        return prepared.host is not None or bool(prepared.hosts)
+
+    def _compensation_action(self, action: Action) -> Action | None:
+        """Inverso de una acción enriquecida, con los params que exige el handler."""
+        inverse = self._inverse_action(action)
+        if inverse is None:
+            return None
+        params = dict(inverse.params)
+        if inverse.op == ActionOp.DELETE_LINK:
+            network = action.params.get("network")
+            public = bool(network.get("publico")) if isinstance(network, dict) else False
+            if not public and isinstance(action.after, dict):
+                public = bool(action.after.get("public"))
+            params["publico"] = public
+        elif inverse.op == ActionOp.DETACH_PORT:
+            params["guest"] = "cleanup"
+        if params == inverse.params:
+            return inverse
+        return inverse.model_copy(update={"params": params})

@@ -111,6 +111,7 @@ class WorkflowHelpers:
         point_of_no_return: int | None = None,
         record_facts: bool = False,
         on_round_success: Callable[[list[Action]], None] | None = None,
+        on_round_failure: Callable[[list[Action]], None] | None = None,
         progress: RoundsProgress | None = None,
         compensable: bool = True,
     ) -> None:
@@ -121,6 +122,7 @@ class WorkflowHelpers:
             )
             facts: list[ActionFact] = []
             failures: list[ErrorResponse] = []
+            failed: list[Action] = []
             succeeded: list[Action] = []
             for action, result in zip(actions, results, strict=True):
                 if isinstance(result, Exception):
@@ -135,6 +137,7 @@ class WorkflowHelpers:
                         )
                     )
                     failures.append(error)
+                    failed.append(action)
                 else:
                     facts.append(
                         ActionFact(
@@ -148,6 +151,8 @@ class WorkflowHelpers:
                     succeeded.append(action)
             if on_round_success is not None:
                 on_round_success(succeeded)
+            if on_round_failure is not None and failed:
+                on_round_failure(failed)
             if record_facts:
                 record_result: RoundFactsResult = await self._execute_activity(
                     ACTIVITY_RECORD_ROUND_FACTS,

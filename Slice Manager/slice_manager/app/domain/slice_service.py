@@ -300,6 +300,22 @@ class SliceService:
             raise WorkflowUnavailableError(
                 "ORCHESTRATOR_INTERNAL_SERVICE_TOKEN must be configured"
             )
+        resumed = await self._resume_pending_update(
+            slice_id=slice_id,
+            version_number=version_number,
+            requester_id=requester_id,
+            desired=desired,
+        )
+        if resumed is not None:
+            logger.info(
+                "Resumed pending update workflow",
+                extra={
+                    "deployment_id": resumed.deployment_id,
+                    "workflow_id": resumed.workflow_id,
+                    "idempotency_key": resumed.deployment_id,
+                },
+            )
+            return resumed
         async with self._pool.acquire() as connection:
             async with connection.transaction():
                 await self._repository.lock_slice_owner(connection, slice_id)
@@ -425,6 +441,63 @@ class SliceService:
                 raise WorkflowUnavailableError(
                     f"could not start Temporal workflow {created.workflow_id}"
                 ) from exc
+        return created
+
+    async def _resume_pending_update(
+        self,
+        *,
+        slice_id: int,
+        version_number: int,
+        requester_id: int,
+        desired: SliceDefinition,
+    ) -> DeploymentCreated | None:
+        workflow_id: str | None = None
+        async with self._pool.acquire() as connection:
+            async with connection.transaction():
+                await self._repository.lock_slice_owner(connection, slice_id)
+                context = await self._repository.lock_initial_deploy_context(
+                    connection,
+                    slice_id=slice_id,
+                    version_number=version_number,
+                )
+                if context is None or context["usuario_id"] != requester_id:
+                    return None
+                active = await self._repository.get_active_deployment(
+                    connection, slice_id
+                )
+                if (
+                    active is None
+                    or active["tipo"] != "UPDATE"
+                    or active["estado"] != "PENDING"
+                    or active["target_version_id"] != context["version_id"]
+                    or not self._same_json(
+                        context["spec"], desired.model_dump(mode="json")
+                    )
+                ):
+                    return None
+                approval = await self._repository.get_approval_state(
+                    connection, active["id"]
+                )
+                if approval is None:
+                    return None
+                workflow_id = active["workflow_id"]
+                if workflow_id is None:
+                    workflow_id = await self._repository.ensure_workflow_id(
+                        connection, active["id"]
+                    )
+                created = DeploymentCreated(
+                    deployment_id=active["id"],
+                    workflow_id=workflow_id,
+                    state=active["estado"],
+                    approval_status=ApprovalStatus(approval["estado"]),
+                )
+        assert workflow_id is not None
+        try:
+            await self._workflow_client.start_update(created.deployment_id, workflow_id)
+        except WorkflowStartError as exc:
+            raise WorkflowUnavailableError(
+                f"could not start Temporal workflow {workflow_id}"
+            ) from exc
         return created
 
     async def request_destroy(

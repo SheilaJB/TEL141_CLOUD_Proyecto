@@ -82,7 +82,7 @@ class DeploymentRepository:
     ) -> asyncpg.Record | None:
         return await connection.fetchrow(
             """
-            SELECT id, target_version_id, solicitado_por, estado, workflow_id, plan
+            SELECT id, tipo, target_version_id, solicitado_por, estado, workflow_id, plan
             FROM slices.deployment
             WHERE slice_id = $1 AND estado IN ('PENDING', 'IN_PROGRESS')
             FOR UPDATE

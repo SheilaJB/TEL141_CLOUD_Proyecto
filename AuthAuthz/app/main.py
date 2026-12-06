@@ -163,6 +163,9 @@ async def refresh_token(
 
     t_hash = hash_refresh_token(raw_token)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    revocation_error: HTTPException | None = None
+    new_raw_refresh: str | None = None
+    new_access: str | None = None
 
     async with conn.transaction():
         # Bloqueo de fila para evitar condiciones de carrera en rotaciones simultáneas
@@ -177,7 +180,6 @@ async def refresh_token(
         if not token_row:
             raise HTTPException(status_code=401, detail="Token de refresco inválido.")
 
-        # Detección de reuso malicioso: si el token ya fue revocado, se anula toda la familia
         if token_row["revocado_en"] is not None:
             await conn.execute(
                 """
@@ -187,60 +189,63 @@ async def refresh_token(
                 """,
                 now, token_row["familia_id"]
             )
-            raise HTTPException(
+            revocation_error = HTTPException(
                 status_code=401,
                 detail="Intento de reuso de token revocado detectado. Sesión cerrada por seguridad."
             )
-
-        if token_row["expira_en"] <= now:
+        elif token_row["expira_en"] <= now:
             raise HTTPException(status_code=401, detail="El token de refresco ha expirado.")
-
-        # Verificar que el usuario continúe activo
-        user_sql = """
-            SELECT u.id, u.codigo, u.estado, r.nombre as rol, n.nombre as nivel
-            FROM auth.usuario u
-            JOIN auth.rol r ON u.rol_id = r.id
-            LEFT JOIN auth.nivel n ON u.nivel_id = n.id
-            WHERE u.id = $1
-            FOR UPDATE
-        """
-        user = await conn.fetchrow(user_sql, token_row["usuario_id"])
-        if not user or user["estado"] != "ACTIVE":
-            await conn.execute(
-                "UPDATE auth.refresh_token SET revocado_en = COALESCE(revocado_en, $1) WHERE familia_id = $2",
-                now, token_row["familia_id"]
-            )
-            raise HTTPException(status_code=403, detail="Usuario inactivo o suspendido.")
-
-        # Emitir nuevo refresh token y rotar
-        new_raw_refresh = generate_opaque_refresh_token()
-        new_token_hash = hash_refresh_token(new_raw_refresh)
-        new_token_id = uuid4()
-        new_expires_at = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-
-        await conn.execute(
+        else:
+            user_sql = """
+                SELECT u.id, u.codigo, u.estado, r.nombre as rol, n.nombre as nivel
+                FROM auth.usuario u
+                JOIN auth.rol r ON u.rol_id = r.id
+                LEFT JOIN auth.nivel n ON u.nivel_id = n.id
+                WHERE u.id = $1
+                FOR UPDATE
             """
-            INSERT INTO auth.refresh_token (id, usuario_id, familia_id, token_hash, creado_en, expira_en)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            """,
-            new_token_id, user["id"], token_row["familia_id"], new_token_hash, now, new_expires_at
-        )
+            user = await conn.fetchrow(user_sql, token_row["usuario_id"])
+            if not user or user["estado"] != "ACTIVE":
+                await conn.execute(
+                    "UPDATE auth.refresh_token SET revocado_en = COALESCE(revocado_en, $1) WHERE familia_id = $2",
+                    now, token_row["familia_id"]
+                )
+                revocation_error = HTTPException(
+                    status_code=403, detail="Usuario inactivo o suspendido."
+                )
+            else:
+                new_raw_refresh = generate_opaque_refresh_token()
+                new_token_hash = hash_refresh_token(new_raw_refresh)
+                new_token_id = uuid4()
+                new_expires_at = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
 
-        await conn.execute(
-            """
-            UPDATE auth.refresh_token
-            SET revocado_en = $1, reemplazado_por = $2
-            WHERE id = $3
-            """,
-            now, new_token_id, token_row["id"]
-        )
+                await conn.execute(
+                    """
+                    INSERT INTO auth.refresh_token (id, usuario_id, familia_id, token_hash, creado_en, expira_en)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    """,
+                    new_token_id, user["id"], token_row["familia_id"], new_token_hash, now, new_expires_at
+                )
 
-        new_access = create_access_token(
-            user_id=user["id"],
-            codigo=user["codigo"],
-            rol=user["rol"],
-            nivel=user["nivel"]
-        )
+                await conn.execute(
+                    """
+                    UPDATE auth.refresh_token
+                    SET revocado_en = $1, reemplazado_por = $2
+                    WHERE id = $3
+                    """,
+                    now, new_token_id, token_row["id"]
+                )
+
+                new_access = create_access_token(
+                    user_id=user["id"],
+                    codigo=user["codigo"],
+                    rol=user["rol"],
+                    nivel=user["nivel"]
+                )
+
+    if revocation_error is not None:
+        raise revocation_error
+    assert new_raw_refresh is not None and new_access is not None
 
     if body_token is None:
         _set_refresh_cookie(response, new_raw_refresh)

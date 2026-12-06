@@ -1474,6 +1474,23 @@ class DeploymentRepository:
                 slice_id,
                 node_ids,
             )
+            if row["tipo"] == "UPDATE":
+                touched = {
+                    action.target.id
+                    for round_actions in plan.rounds
+                    for action in round_actions
+                    if action.op in {ActionOp.CREATE_VM, ActionOp.RESIZE_VM}
+                }
+                if touched:
+                    await connection.execute(
+                        """
+                        UPDATE slices.slice_nodo SET estado_nodo = 'RUNNING'
+                        WHERE slice_id = $1 AND id = ANY($2::uuid[])
+                          AND estado_nodo = 'FAILED'
+                        """,
+                        slice_id,
+                        list(touched),
+                    )
             await self._delete_plan_links(connection, slice_id, plan)
             await self._recalculate_slice_state(connection, slice_id)
         elif finish.outcome == DeploymentOutcome.FAILED:

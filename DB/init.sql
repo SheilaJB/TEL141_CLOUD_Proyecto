@@ -188,8 +188,9 @@ INSERT INTO slices.image (nombre, cluster_compatible, ruta_referencia, diskmb_si
     ('Ubuntu 24.04', 1, 'ubuntu-24.04-minimal-cloudimg-amd64.img', 3600, TRUE),
     ('Ubuntu 20.04', 1, 'focal-server-cloudimg-amd64.img', 2450, TRUE),
     -- OpenStack: ruta_referencia = nombre exacto de la imagen en Glance
-    ('Cirros OpenStack', 2, 'cirros', 150, FALSE),
-    ('Ubuntu 20.04 OpenStack', 2, 'ubuntu-20.04', 2450, TRUE);
+    ('Cirros OS', 2, 'cirros', 150, FALSE),
+    ('Ubuntu 20.04 OS', 2, 'ubuntu-20.04', 2450, TRUE),
+    ('Ubuntu 24.04 OS', 2, 'ubuntu-24.04', 3600, TRUE);
 
 CREATE TABLE slices.flavor (
     id                  SERIAL PRIMARY KEY,

@@ -21,7 +21,10 @@ from contracts.queues import (
     ACTIVITY_GET_PLAN,
     ACTIVITY_GET_SERVER_DIRECTORY,
     ACTIVITY_NETWORK_ALLOCATE,
+    ACTIVITY_NETWORK_ROLLBACK,
     ACTIVITY_RESERVE_PLACEMENT,
+    ACTIVITY_ROLLBACK_COMPUTE,
+    ACTIVITY_ROLLBACK_PLACEMENT,
     ACTIVITY_START_DEPLOYMENT,
     COMPUTE_QUEUE,
     NETWORK_QUEUE,
@@ -42,12 +45,16 @@ from temporalio.exceptions import ActivityError, ApplicationError
 from temporal_worker.worker.workflows.common import (
     ADAPTER_ACTIVITY_TIMEOUT,
     ADAPTER_RETRY_POLICY,
+    BEST_EFFORT_COMPENSATION_OPS,
+    COMPENSATION_RETRY_POLICY,
     LONG_ADAPTER_ACTIVITY_TIMEOUT,
+    PARTIAL_FAILURE_OPS,
     PLACEMENT_ACTIVITY_TIMEOUT,
     PLACEMENT_RETRY_POLICY,
     REGISTRY_ACTIVITY_TIMEOUT,
     REGISTRY_RETRY_POLICY,
     DeploymentStepFailed,
+    RoundsProgress,
     WorkflowHelpers,
     adapter_queue,
 )
@@ -62,6 +69,9 @@ ADAPTER_ACTIVITIES = {
     ActionOp.DETACH_PORT: "detach_port",
 }
 LONG_ACTIONS = {ActionOp.CREATE_VM, ActionOp.DELETE_VM, ActionOp.RESIZE_VM}
+# Un RESIZE que falla puede haber dejado la VM a medio redimensionar: también se
+# revierte con el resize inverso (sin cambio de disco, así que es reversible).
+UPDATE_PARTIAL_FAILURE_OPS = PARTIAL_FAILURE_OPS | {ActionOp.RESIZE_VM}
 
 
 @workflow.defn(name="UpdateWorkflow")
@@ -83,6 +93,12 @@ class UpdateWorkflow(WorkflowHelpers):
         context: DeploymentContext | None = None
         started = False
         applied: list[Action] = []
+        partial_failures: list[Action] = []
+        prepared_actions: dict[str, AdapterActionInput] = {}
+        allocation_by_node: dict[UUID, int] = {}
+        reservation_attempted = False
+        compute_attempted = False
+        progress = RoundsProgress()
 
         try:
             approval = await self._execute_activity(
@@ -155,6 +171,7 @@ class UpdateWorkflow(WorkflowHelpers):
 
             reserve_task = None
             if context.plan.reservation.allocate or context.plan.reservation.resize:
+                reservation_attempted = True
                 reserve_task = self._execute_activity(
                     ACTIVITY_RESERVE_PLACEMENT,
                     deployment_id,
@@ -218,6 +235,7 @@ class UpdateWorkflow(WorkflowHelpers):
 
             vnc_by_node: dict[str, int] = {}
             if context.plan.reservation.allocate:
+                compute_attempted = True
                 compute_allocations = await self._execute_activity(
                     ACTIVITY_COMPUTE_ALLOCATE,
                     deployment_id,
@@ -264,13 +282,18 @@ class UpdateWorkflow(WorkflowHelpers):
                 deployment_id=deployment_id,
                 rounds=context.plan.rounds,
                 dispatch=lambda action: self._dispatch_action(
-                    prepared_actions.get(action.id),
-                    adapter_queue(context.cluster_name),
+                    context,
+                    action,
+                    prepared_action=prepared_actions.get(action.id),
                 ),
                 point_of_no_return=context.plan.point_of_no_return_round,
                 record_facts=True,
-                on_round_success=lambda succeeded: applied.extend(succeeded),
-                compensable=False,
+                on_round_success=lambda succeeded: applied.extend(
+                    prepared_actions[action.id].action for action in succeeded
+                ),
+                on_round_failure=partial_failures.extend,
+                progress=progress,
+                compensable=True,
             )
 
             await self._execute_activity(
@@ -295,6 +318,35 @@ class UpdateWorkflow(WorkflowHelpers):
                 if isinstance(exc, DeploymentStepFailed)
                 else self._error_from_exception(exc)
             )
+            if (
+                context is not None
+                and context.plan.type == PlanType.UPDATE
+                and not progress.reversibility_reached
+            ):
+                # Antes del punto de no retorno todo es reversible: se deshace lo
+                # ejecutado y el slice vuelve a su versión origen.
+                compensation_error = await self._compensate(
+                    context=context,
+                    deployment_id=deployment_id,
+                    applied=applied,
+                    partial_failures=partial_failures,
+                    reservation_attempted=reservation_attempted,
+                    prepared_actions=prepared_actions,
+                    compute_attempted=compute_attempted,
+                )
+                if compensation_error is not None:
+                    await self._finish(
+                        deployment_id,
+                        DeploymentOutcome.FAILED,
+                        compensation_error,
+                    )
+                    return DeploymentOutcome.FAILED.value
+                await self._finish(
+                    deployment_id,
+                    DeploymentOutcome.COMPENSATED,
+                    failure,
+                )
+                return DeploymentOutcome.COMPENSATED.value
             if started and context is not None and context.plan.type == PlanType.UPDATE:
                 try:
                     await self._execute_activity(
@@ -321,16 +373,23 @@ class UpdateWorkflow(WorkflowHelpers):
 
     async def _dispatch_action(
         self,
-        prepared: AdapterActionInput | None,
-        queue_name: str,
+        context: DeploymentContext,
+        action: Action,
+        *,
+        prepared_action: AdapterActionInput | None = None,
+        compensating: bool = False,
     ) -> AdapterActionOutput:
-        if prepared is None:
+        if prepared_action is None:
             raise ApplicationError(
                 "The update plan has an action without a prepared adapter request",
                 type=ErrorCode.CONFLICT.value,
                 non_retryable=True,
             )
-        action = prepared.action
+        if not compensating:
+            # En el envío directo manda la acción enriquecida por la activity; al
+            # compensar, la acción es el inverso y del preparado solo se reutilizan
+            # los datos de transporte (host/hosts/server_id).
+            action = prepared_action.action
         if action.executor != Executor.ADAPTER:
             raise ApplicationError(
                 "Update supports adapter actions only",
@@ -344,26 +403,142 @@ class UpdateWorkflow(WorkflowHelpers):
                 type=ErrorCode.CONFLICT.value,
                 non_retryable=True,
             )
+        idempotency_suffix = f"compensate:{action.id}" if compensating else action.id
+        request = AdapterActionInput(
+            idempotency_key=f"{context.deployment_id}:{idempotency_suffix}",
+            deployment_id=context.deployment_id,
+            slice_id=context.slice_id,
+            action=action,
+            server_id=prepared_action.server_id,
+            host=prepared_action.host,
+            hosts=prepared_action.hosts,
+        )
         workflow.logger.info(
             "Dispatching update action",
             extra={
-                "deployment_id": prepared.deployment_id,
+                "deployment_id": context.deployment_id,
                 "workflow_id": workflow.info().workflow_id,
-                "idempotency_key": prepared.idempotency_key,
+                "idempotency_key": request.idempotency_key,
             },
         )
         return await self._execute_activity(
             activity_name,
-            prepared,
+            request,
             result_type=AdapterActionOutput,
-            task_queue=queue_name,
+            task_queue=adapter_queue(context.cluster_name),
             start_to_close_timeout=(
                 LONG_ADAPTER_ACTIVITY_TIMEOUT
                 if action.op in LONG_ACTIONS
                 else ADAPTER_ACTIVITY_TIMEOUT
             ),
-            retry_policy=ADAPTER_RETRY_POLICY,
+            retry_policy=(
+                COMPENSATION_RETRY_POLICY if compensating else ADAPTER_RETRY_POLICY
+            ),
         )
+
+    async def _compensate(
+        self,
+        *,
+        context: DeploymentContext,
+        deployment_id: int,
+        applied: list[Action],
+        partial_failures: list[Action],
+        reservation_attempted: bool,
+        prepared_actions: dict[str, AdapterActionInput],
+        compute_attempted: bool,
+    ) -> ErrorResponse | None:
+        compensation_error: ErrorResponse | None = None
+        if compute_attempted:
+            try:
+                await self._execute_activity(
+                    ACTIVITY_ROLLBACK_COMPUTE,
+                    deployment_id,
+                    task_queue=COMPUTE_QUEUE,
+                    retry_policy=COMPENSATION_RETRY_POLICY,
+                )
+            except (ActivityError, ApplicationError) as exc:
+                if compensation_error is None:
+                    compensation_error = self._error_from_exception(exc)
+
+        failed_partials = [
+            prepared_actions[action.id].action
+            for action in partial_failures
+            if action.op in UPDATE_PARTIAL_FAILURE_OPS
+            and action.id in prepared_actions
+            and self._has_transport(prepared_actions[action.id])
+        ]
+        # Los fallos de la última ronda se revierten primero; el resto en orden
+        # inverso (VMs antes que sus puertos y enlaces).
+        for action in reversed([*applied, *failed_partials]):
+            prepared = prepared_actions.get(action.id)
+            try:
+                inverse = self._compensation_action(action)
+            except (KeyError, ValueError) as exc:
+                if compensation_error is None:
+                    compensation_error = ErrorResponse(
+                        code=ErrorCode.CONFLICT,
+                        message=(
+                            f"Could not build the compensation of action "
+                            f"{action.id}: {exc}"
+                        ),
+                        retryable=False,
+                    )
+                continue
+            if inverse is None:
+                if compensation_error is None:
+                    compensation_error = ErrorResponse(
+                        code=ErrorCode.CONFLICT,
+                        message=f"Action {action.op.value} has no Update compensation",
+                        retryable=False,
+                    )
+                continue
+            try:
+                await self._dispatch_action(
+                    context,
+                    inverse,
+                    prepared_action=prepared,
+                    compensating=True,
+                )
+            except (ActivityError, ApplicationError) as exc:
+                error = self._error_from_exception(exc)
+                if inverse.op in BEST_EFFORT_COMPENSATION_OPS:
+                    workflow.logger.warning(
+                        "Best-effort compensation step failed",
+                        extra={
+                            "deployment_id": deployment_id,
+                            "action_id": action.id,
+                            "operation": inverse.op.value,
+                            "error": error.message,
+                        },
+                    )
+                    continue
+                if compensation_error is None:
+                    compensation_error = error
+
+        try:
+            await self._execute_activity(
+                ACTIVITY_NETWORK_ROLLBACK,
+                deployment_id,
+                task_queue=NETWORK_QUEUE,
+                start_to_close_timeout=REGISTRY_ACTIVITY_TIMEOUT,
+                retry_policy=COMPENSATION_RETRY_POLICY,
+            )
+        except (ActivityError, ApplicationError) as exc:
+            if compensation_error is None:
+                compensation_error = self._error_from_exception(exc)
+
+        if reservation_attempted:
+            try:
+                await self._execute_activity(
+                    ACTIVITY_ROLLBACK_PLACEMENT,
+                    deployment_id,
+                    task_queue=PLACEMENT_QUEUE,
+                    retry_policy=COMPENSATION_RETRY_POLICY,
+                )
+            except (ActivityError, ApplicationError) as exc:
+                if compensation_error is None:
+                    compensation_error = self._error_from_exception(exc)
+        return compensation_error
 
     @staticmethod
     def _build_commit_update(

@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from contracts.adapter import AdapterActionOutput
+from contracts.adapter import AdapterActionInput, AdapterActionOutput
 from contracts.errors import ErrorCode, ErrorResponse
-from contracts.plan import Action
+from contracts.plan import Action, ActionOp
 from contracts.queues import (
     ACTIVITY_FINISH_DEPLOYMENT,
     ACTIVITY_RECORD_ROUND_FACTS,
@@ -75,6 +75,22 @@ COMPENSATION_RETRY_POLICY = RetryPolicy(
         ErrorCode.CONFLICT.value,
     ],
 )
+
+
+INVERSE_OPERATIONS = {
+    ActionOp.CREATE_VM: ActionOp.DELETE_VM,
+    ActionOp.CREATE_LINK: ActionOp.DELETE_LINK,
+    ActionOp.ATTACH_PORT: ActionOp.DETACH_PORT,
+    ActionOp.START_VM: ActionOp.STOP_VM,
+    ActionOp.STOP_VM: ActionOp.START_VM,
+}
+PARTIAL_FAILURE_OPS = frozenset(
+    {ActionOp.CREATE_VM, ActionOp.CREATE_LINK, ActionOp.ATTACH_PORT}
+)
+
+BEST_EFFORT_COMPENSATION_OPS = frozenset({ActionOp.DETACH_PORT})
+RESIZE_PARAM_BEFORE = "before_flavor"
+RESIZE_PARAM_AFTER = "flavor"
 
 
 class DeploymentStepFailed(Exception):
@@ -176,6 +192,67 @@ class WorkflowHelpers:
                 progress.reversibility_reached = True
             if failures:
                 raise DeploymentStepFailed(failures[0], compensable=compensable)
+
+    @staticmethod
+    def _inverse_action(action: Action) -> Action | None:
+        inverse_op = INVERSE_OPERATIONS.get(action.op)
+        if inverse_op is None:
+            return None
+        inverse_params: dict[str, Any] = action.params
+        inverse_after = action.before
+        return action.model_copy(
+            update={
+                "op": inverse_op,
+                "params": inverse_params,
+                "before": action.after,
+                "after": inverse_after,
+            }
+        )
+
+    @staticmethod
+    def _has_transport(prepared: AdapterActionInput) -> bool:
+        return prepared.host is not None or bool(prepared.hosts)
+
+    @staticmethod
+    def _inverse_resize(action: Action) -> Action:
+        """Resize inverso: mismo op, flavors intercambiados (el disco no cambia)."""
+        params = dict(action.params)
+        before = params.get(RESIZE_PARAM_BEFORE)
+        after = params.get(RESIZE_PARAM_AFTER)
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise KeyError(
+                "RESIZE_VM compensation requires before_flavor and flavor"
+            )
+        params[RESIZE_PARAM_BEFORE] = after
+        params[RESIZE_PARAM_AFTER] = before
+        return action.model_copy(
+            update={
+                "params": params,
+                "before": action.after,
+                "after": action.before,
+            }
+        )
+
+    def _compensation_action(self, action: Action) -> Action | None:
+        """Inverso de una acción enriquecida, con los params que exige el handler."""
+        if action.op == ActionOp.RESIZE_VM:
+            return self._inverse_resize(action)
+        inverse = self._inverse_action(action)
+        if inverse is None:
+            return None
+        params = dict(inverse.params)
+        if inverse.op == ActionOp.DELETE_LINK:
+            network = action.params.get("network")
+            public = bool(network.get("publico")) if isinstance(network, dict) else False
+            if not public and isinstance(action.after, dict):
+                public = bool(action.after.get("public"))
+            params["publico"] = public
+        elif inverse.op == ActionOp.DETACH_PORT:
+            forward_guest = action.params.get("guest")
+            params["guest"] = "live" if forward_guest == "live" else "cleanup"
+        if params == inverse.params:
+            return inverse
+        return inverse.model_copy(update={"params": params})
 
     async def _finish(
         self,

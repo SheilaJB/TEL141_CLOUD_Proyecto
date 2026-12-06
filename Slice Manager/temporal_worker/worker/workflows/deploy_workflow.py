@@ -42,8 +42,10 @@ from temporalio.exceptions import ActivityError, ApplicationError
 from temporal_worker.worker.workflows.common import (
     ADAPTER_ACTIVITY_TIMEOUT,
     ADAPTER_RETRY_POLICY,
+    BEST_EFFORT_COMPENSATION_OPS,
     COMPENSATION_RETRY_POLICY,
     LONG_ADAPTER_ACTIVITY_TIMEOUT,
+    PARTIAL_FAILURE_OPS,
     PLACEMENT_ACTIVITY_TIMEOUT,
     PLACEMENT_RETRY_POLICY,
     REGISTRY_ACTIVITY_TIMEOUT,
@@ -65,18 +67,8 @@ ADAPTER_ACTIVITIES = {
     ActionOp.ATTACH_PORT: "attach_port",
     ActionOp.DETACH_PORT: "detach_port",
 }
-INVERSE_OPERATIONS = {
-    ActionOp.CREATE_VM: ActionOp.DELETE_VM,
-    ActionOp.CREATE_LINK: ActionOp.DELETE_LINK,
-    ActionOp.ATTACH_PORT: ActionOp.DETACH_PORT,
-    ActionOp.START_VM: ActionOp.STOP_VM,
-    ActionOp.STOP_VM: ActionOp.START_VM,
-}
-
-PARTIAL_FAILURE_OPS = frozenset(
-    {ActionOp.CREATE_VM, ActionOp.CREATE_LINK, ActionOp.ATTACH_PORT}
-)
-BEST_EFFORT_COMPENSATION_OPS = frozenset({ActionOp.DETACH_PORT})
+# INVERSE_OPERATIONS, PARTIAL_FAILURE_OPS y BEST_EFFORT_COMPENSATION_OPS viven
+# en workflows.common: los comparten Deploy y Update.
 
 
 @workflow.defn(name="DeployWorkflow")
@@ -531,40 +523,3 @@ class DeployWorkflow(WorkflowHelpers):
                     compensation_error = self._error_from_exception(exc)
         return compensation_error
 
-    @staticmethod
-    def _inverse_action(action: Action) -> Action | None:
-        inverse_op = INVERSE_OPERATIONS.get(action.op)
-        if inverse_op is None:
-            return None
-        inverse_params: dict[str, Any] = action.params
-        inverse_after = action.before
-        return action.model_copy(
-            update={
-                "op": inverse_op,
-                "params": inverse_params,
-                "before": action.after,
-                "after": inverse_after,
-            }
-        )
-
-    @staticmethod
-    def _has_transport(prepared: AdapterActionInput) -> bool:
-        return prepared.host is not None or bool(prepared.hosts)
-
-    def _compensation_action(self, action: Action) -> Action | None:
-        """Inverso de una acción enriquecida, con los params que exige el handler."""
-        inverse = self._inverse_action(action)
-        if inverse is None:
-            return None
-        params = dict(inverse.params)
-        if inverse.op == ActionOp.DELETE_LINK:
-            network = action.params.get("network")
-            public = bool(network.get("publico")) if isinstance(network, dict) else False
-            if not public and isinstance(action.after, dict):
-                public = bool(action.after.get("public"))
-            params["publico"] = public
-        elif inverse.op == ActionOp.DETACH_PORT:
-            params["guest"] = "cleanup"
-        if params == inverse.params:
-            return inverse
-        return inverse.model_copy(update={"params": params})

@@ -317,10 +317,10 @@ class QueryRepository:
                 LEFT JOIN slices.reserva_nodo rn
                        ON rn.nodo_id = sn.id AND rn.estado = 'RESERVED' AND rn.recurso = 'vcpu'
                 LEFT JOIN slices.servidor srv ON rn.servidor_id = srv.id
-                WHERE sn.defin_version_id = $1
+                WHERE sn.slice_id = $1 AND sn.estado_nodo <> 'DELETED'
                 ORDER BY sn.name ASC
                 """,
-                version_id,
+                slice_id,
             )
             for nr in node_rows:
                 row_dict = dict(nr)

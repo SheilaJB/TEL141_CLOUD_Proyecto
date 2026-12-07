@@ -334,10 +334,10 @@ class QueryRepository:
                 """
                 SELECT se.id::text, se.name
                 FROM slices.slice_enlace se
-                WHERE se.defin_version_id = $1
+                WHERE se.slice_id = $1 AND se.estado <> 'DELETED'
                 ORDER BY se.name ASC
                 """,
-                version_id,
+                slice_id,
             )
 
             port_rows = await self.pool.fetch(
@@ -350,10 +350,13 @@ class QueryRepository:
                 FROM slices.slice_enlace_puerto sep
                 JOIN slices.slice_enlace se ON sep.enlace_id = se.id
                 JOIN slices.slice_nodo sn ON sep.nodo_id = sn.id
-                WHERE se.defin_version_id = $1
+                WHERE se.slice_id = $1
+                  AND se.estado <> 'DELETED'
+                  AND sep.estado <> 'DELETED'
+                  AND sn.estado_nodo <> 'DELETED'
                 ORDER BY sep.nic_index NULLS LAST, sep.id
                 """,
-                version_id,
+                slice_id,
             )
 
             ports_by_link: Dict[str, List[SlicePortDetail]] = {}
